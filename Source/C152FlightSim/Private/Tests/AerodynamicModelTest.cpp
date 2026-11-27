@@ -498,4 +498,133 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FAerodynamicNonlinearStallTest,
+	"C152FlightSim.FlightDynamics."
+	"Aerodynamics.NonlinearStall",
+	EAutomationTestFlags::EditorContext
+	| EAutomationTestFlags::EngineFilter)
+
+	bool FAerodynamicNonlinearStallTest::RunTest(
+		const FString& Parameters)
+{
+	using namespace C152::FlightDynamics;
+
+	(void)Parameters;
+
+	FAerodynamicModelConfiguration Configuration =
+		AerodynamicModelTestData::
+		CreateTestConfiguration();
+
+	Configuration.bEnableNonlinearLift = true;
+	Configuration.MaximumLiftCoefficient = 1.4;
+	Configuration.StallTransitionWidthRadians = 0.05;
+	Configuration.PostStallLiftSlopePerRadian = -1.0;
+
+	FAerodynamicModel Model;
+
+	TestTrue(
+		TEXT("Nonlinear aerodynamic configuration is accepted"),
+		Model.SetConfiguration(Configuration));
+
+	FAirData AirData{};
+
+	AirData.TrueAirspeedMetersPerSecond = 20.0;
+	AirData.DynamicPressurePascals = 100.0;
+
+	const FVector3 AngularRateBody{};
+	const FControlSurfaceState ControlSurfaceState{};
+
+	FBodyForcesAndMoments Loads{};
+	FAerodynamicCoefficients Coefficients{};
+
+	const double PositiveStallAngleRadians =
+		(Configuration.MaximumLiftCoefficient
+			- Configuration.LiftCoefficientAtZeroAlpha)
+		/ Configuration.LiftCurveSlopePerRadian;
+
+	AirData.AngleOfAttackRadians =
+		PositiveStallAngleRadians;
+
+	TestTrue(
+		TEXT("Positive stall-point evaluation succeeds"),
+		Model.TryEvaluate(
+			AirData,
+			AngularRateBody,
+			ControlSurfaceState,
+			Loads,
+			Coefficients));
+
+	TestTrue(
+		TEXT("Positive stall point reaches maximum lift"),
+		AerodynamicModelTestData::
+		IsAerodynamicModelValueNear(
+			Coefficients.LiftCoefficient,
+			Configuration.MaximumLiftCoefficient));
+
+	const double PositivePostStallAngleRadians =
+		PositiveStallAngleRadians + 0.20;
+
+	AirData.AngleOfAttackRadians =
+		PositivePostStallAngleRadians;
+
+	TestTrue(
+		TEXT("Positive post-stall evaluation succeeds"),
+		Model.TryEvaluate(
+			AirData,
+			AngularRateBody,
+			ControlSurfaceState,
+			Loads,
+			Coefficients));
+
+	TestTrue(
+		TEXT("Lift decreases after positive stall"),
+		Coefficients.LiftCoefficient
+		< Configuration.MaximumLiftCoefficient
+		&& Coefficients.LiftCoefficient > 0.0);
+
+	const double NegativeStallAngleRadians =
+		(-Configuration.MaximumLiftCoefficient
+			- Configuration.LiftCoefficientAtZeroAlpha)
+		/ Configuration.LiftCurveSlopePerRadian;
+
+	AirData.AngleOfAttackRadians =
+		NegativeStallAngleRadians;
+
+	TestTrue(
+		TEXT("Negative stall-point evaluation succeeds"),
+		Model.TryEvaluate(
+			AirData,
+			AngularRateBody,
+			ControlSurfaceState,
+			Loads,
+			Coefficients));
+
+	TestTrue(
+		TEXT("Negative stall point reaches minimum lift"),
+		AerodynamicModelTestData::
+		IsAerodynamicModelValueNear(
+			Coefficients.LiftCoefficient,
+			-Configuration.MaximumLiftCoefficient));
+
+	AirData.AngleOfAttackRadians =
+		NegativeStallAngleRadians - 0.20;
+
+	TestTrue(
+		TEXT("Negative post-stall evaluation succeeds"),
+		Model.TryEvaluate(
+			AirData,
+			AngularRateBody,
+			ControlSurfaceState,
+			Loads,
+			Coefficients));
+
+	TestTrue(
+		TEXT("Negative lift magnitude decreases after stall"),
+		Coefficients.LiftCoefficient
+			> -Configuration.MaximumLiftCoefficient
+		&& Coefficients.LiftCoefficient < 0.0);
+
+	return true;
+}
 #endif

@@ -463,6 +463,28 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 		TEXT("Aircraft configuration rejects invalid aerodynamics"),
 		InvalidConfiguration.IsValid());
 
+	TestTrue(
+		TEXT("Development configuration enables nonlinear lift"),
+		Aerodynamics.bEnableNonlinearLift);
+
+	TestTrue(
+		TEXT("Maximum lift coefficient matches the published stall target"),
+		IsAircraftConfigurationValueNear(
+			Aerodynamics.MaximumLiftCoefficient,
+			1.3422912019493185,
+			1.0e-9));
+
+	TestTrue(
+		TEXT("Stall transition width is two degrees"),
+		IsAircraftConfigurationValueNear(
+			Aerodynamics.StallTransitionWidthRadians,
+			0.03490658503988659,
+			1.0e-12));
+
+	TestTrue(
+		TEXT("Post-stall lift slope decreases lift magnitude"),
+		Aerodynamics.PostStallLiftSlopePerRadian < 0.0);
+
 	return true;
 }
 

@@ -17,6 +17,12 @@ namespace C152::FlightDynamics
 		double LiftCurveSlopePerRadian = 0.0;
 		double LiftCoefficientPerElevatorRadian = 0.0;
 
+		bool bEnableNonlinearLift = false;
+
+		double MaximumLiftCoefficient = 0.0;
+		double StallTransitionWidthRadians = 0.0;
+		double PostStallLiftSlopePerRadian = 0.0;
+
 		double ZeroLiftDragCoefficient = 0.0;
 		double InducedDragFactor = 0.0;
 

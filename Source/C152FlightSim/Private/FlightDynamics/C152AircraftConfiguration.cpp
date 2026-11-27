@@ -28,6 +28,18 @@ namespace C152AircraftConfigurationConstants
 	constexpr double SecondsPerMinute =
 		60.0;
 
+	constexpr double StandardGravityMetersPerSecondSquared =
+		9.80665;
+
+	constexpr double StandardSeaLevelDensityKilogramsPerCubicMeter =
+		1.225;
+
+	constexpr double DevelopmentStallTransitionDegrees =
+		2.0;
+
+	constexpr double DevelopmentPostStallLiftSlopePerRadian =
+		-1.0;
+
 	constexpr double RevolutionsPerMinuteToRadiansPerSecond(
 		const double RevolutionsPerMinute)
 	{
@@ -634,6 +646,39 @@ namespace C152::FlightDynamics
 			* C152AircraftConfigurationConstants::
 			MetersPerSecondPerKnot;
 
+		// The flaps-up maximum lift coefficient is derived from the
+// published 48 KCAS power-off stall speed at 1670 lb.
+//
+// This is an aircraft-level calibration target. The current
+// nonlinear model applies it to the baseline wing/body lift
+// curve before the direct elevator lift contribution.
+		const double PublishedStallDynamicPressurePascals =
+			0.5
+			* C152AircraftConfigurationConstants::
+			StandardSeaLevelDensityKilogramsPerCubicMeter
+			* Performance
+			.FlapsUpPowerOffStallSpeedCalibratedMetersPerSecond
+			* Performance
+			.FlapsUpPowerOffStallSpeedCalibratedMetersPerSecond;
+
+		Aerodynamics.bEnableNonlinearLift = true;
+
+		Aerodynamics.MaximumLiftCoefficient =
+			Performance.ReferenceMassKilograms
+			* C152AircraftConfigurationConstants::
+			StandardGravityMetersPerSecondSquared
+			/ (PublishedStallDynamicPressurePascals
+				* Aerodynamics.WingAreaSquareMeters);
+
+		Aerodynamics.StallTransitionWidthRadians =
+			DegreesToRadians(
+				C152AircraftConfigurationConstants::
+				DevelopmentStallTransitionDegrees);
+
+		Aerodynamics.PostStallLiftSlopePerRadian =
+			C152AircraftConfigurationConstants::
+			DevelopmentPostStallLiftSlopePerRadian;
+
 		// Lycoming O-235-L2C reference rating.
 		Configuration.Propulsion.RatedPowerWatts =
 			110.0
@@ -676,7 +721,8 @@ namespace C152::FlightDynamics
 
 		PropulsionEstimate
 			.SeaLevelDensityKilogramsPerCubicMeter =
-			1.225;
+			C152AircraftConfigurationConstants::
+			StandardSeaLevelDensityKilogramsPerCubicMeter;
 
 		FFuelModelConfiguration& FuelEstimate =
 			Configuration.DevelopmentFuelEstimate;
