@@ -627,4 +627,138 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 	return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FAerodynamicPostStallDragTest,
+	"C152FlightSim.FlightDynamics."
+	"Aerodynamics.PostStallDrag",
+	EAutomationTestFlags::EditorContext
+	| EAutomationTestFlags::EngineFilter)
+
+	bool FAerodynamicPostStallDragTest::RunTest(
+		const FString& Parameters)
+{
+	using namespace C152::FlightDynamics;
+
+	(void)Parameters;
+
+	FAerodynamicModelConfiguration Configuration =
+		AerodynamicModelTestData::
+		CreateTestConfiguration();
+
+	Configuration.bEnableNonlinearLift = true;
+	Configuration.MaximumLiftCoefficient = 1.4;
+	Configuration.StallTransitionWidthRadians = 0.05;
+	Configuration.PostStallLiftSlopePerRadian = -1.0;
+
+	Configuration.bEnablePostStallDrag = true;
+	Configuration.MaximumPostStallDragCoefficientIncrement =
+		1.0;
+
+	FAerodynamicModel Model;
+
+	TestTrue(
+		TEXT("Post-stall drag configuration is accepted"),
+		Model.SetConfiguration(Configuration));
+
+	FAirData AirData{};
+	AirData.TrueAirspeedMetersPerSecond = 20.0;
+	AirData.DynamicPressurePascals = 100.0;
+
+	const FVector3 AngularRateBody{};
+	const FControlSurfaceState ControlSurfaceState{};
+
+	FBodyForcesAndMoments Loads{};
+	FAerodynamicCoefficients Coefficients{};
+
+	const double ZeroLiftAngleRadians =
+		-Configuration.LiftCoefficientAtZeroAlpha
+		/ Configuration.LiftCurveSlopePerRadian;
+
+	const double StallAngleRadians =
+		ZeroLiftAngleRadians
+		+ Configuration.MaximumLiftCoefficient
+		/ Configuration.LiftCurveSlopePerRadian;
+
+	AirData.AngleOfAttackRadians =
+		StallAngleRadians;
+
+	TestTrue(
+		TEXT("Stall-point drag evaluation succeeds"),
+		Model.TryEvaluate(
+			AirData,
+			AngularRateBody,
+			ControlSurfaceState,
+			Loads,
+			Coefficients));
+
+	const double StallDragCoefficient =
+		Coefficients.DragCoefficient;
+
+	const double ExpectedStallDragCoefficient =
+		Configuration.ZeroLiftDragCoefficient
+		+ Configuration.InducedDragFactor
+		* Coefficients.LiftCoefficient
+		* Coefficients.LiftCoefficient;
+
+	TestTrue(
+		TEXT("No additional drag is applied at the stall boundary"),
+		AerodynamicModelTestData::
+		IsAerodynamicModelValueNear(
+			StallDragCoefficient,
+			ExpectedStallDragCoefficient));
+
+	AirData.AngleOfAttackRadians =
+		ZeroLiftAngleRadians
+		+ 0.5 * std::acos(-1.0);
+
+	TestTrue(
+		TEXT("Broadside drag evaluation succeeds"),
+		Model.TryEvaluate(
+			AirData,
+			AngularRateBody,
+			ControlSurfaceState,
+			Loads,
+			Coefficients));
+
+	const double BroadsideBaselineDragCoefficient =
+		Configuration.ZeroLiftDragCoefficient
+		+ Configuration.InducedDragFactor
+		* Coefficients.LiftCoefficient
+		* Coefficients.LiftCoefficient;
+
+	TestTrue(
+		TEXT("Broadside incidence reaches maximum drag increment"),
+		AerodynamicModelTestData::
+		IsAerodynamicModelValueNear(
+			Coefficients.DragCoefficient
+			- BroadsideBaselineDragCoefficient,
+			Configuration
+			.MaximumPostStallDragCoefficientIncrement));
+
+	TestTrue(
+		TEXT("Broadside drag exceeds stall-boundary drag"),
+		Coefficients.DragCoefficient
+		> StallDragCoefficient);
+
+	FAerodynamicModelConfiguration InvalidConfiguration =
+		Configuration;
+
+	InvalidConfiguration.bEnableNonlinearLift = false;
+
+	TestFalse(
+		TEXT("Post-stall drag requires nonlinear lift"),
+		InvalidConfiguration.IsValid());
+
+	InvalidConfiguration = Configuration;
+
+	InvalidConfiguration
+		.MaximumPostStallDragCoefficientIncrement =
+		0.0;
+
+	TestFalse(
+		TEXT("Enabled post-stall drag requires a positive increment"),
+		InvalidConfiguration.IsValid());
+
+	return true;
+}
 #endif

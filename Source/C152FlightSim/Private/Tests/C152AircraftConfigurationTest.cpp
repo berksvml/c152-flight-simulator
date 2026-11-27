@@ -485,6 +485,17 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 		TEXT("Post-stall lift slope decreases lift magnitude"),
 		Aerodynamics.PostStallLiftSlopePerRadian < 0.0);
 
+	TestTrue(
+		TEXT("Development configuration enables post-stall drag"),
+		Aerodynamics.bEnablePostStallDrag);
+
+	TestTrue(
+		TEXT("Maximum post-stall drag increment matches development estimate"),
+		IsAircraftConfigurationValueNear(
+			Aerodynamics
+			.MaximumPostStallDragCoefficientIncrement,
+			1.0));
+
 	return true;
 }
 

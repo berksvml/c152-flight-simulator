@@ -107,6 +107,10 @@ namespace C152AircraftConfigurationConstants
 
 	constexpr double DevelopmentFrictionTransitionSpeedMetersPerSecond =
 		1.0;
+
+	constexpr double
+		DevelopmentMaximumPostStallDragCoefficientIncrement =
+		1.0;
 }
 
 namespace C152::FlightDynamics
@@ -678,6 +682,15 @@ namespace C152::FlightDynamics
 		Aerodynamics.PostStallLiftSlopePerRadian =
 			C152AircraftConfigurationConstants::
 			DevelopmentPostStallLiftSlopePerRadian;
+
+		// Development post-stall drag estimate. This is not
+		// manufacturer-published C152 data and will be calibrated
+		// during performance validation.
+		Aerodynamics.bEnablePostStallDrag = true;
+
+		Aerodynamics.MaximumPostStallDragCoefficientIncrement =
+			C152AircraftConfigurationConstants::
+			DevelopmentMaximumPostStallDragCoefficientIncrement;
 
 		// Lycoming O-235-L2C reference rating.
 		Configuration.Propulsion.RatedPowerWatts =

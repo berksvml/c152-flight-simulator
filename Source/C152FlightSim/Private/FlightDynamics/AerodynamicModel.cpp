@@ -10,6 +10,9 @@ namespace AerodynamicModelConstants
 
 	constexpr double MinimumAirspeedMetersPerSecond =
 		1.0e-6;
+
+	constexpr double HalfPiRadians =
+		1.57079632679489661923;
 }
 
 namespace AerodynamicModelInternal
@@ -132,6 +135,64 @@ namespace AerodynamicModelInternal
 
 		return LiftSign * LiftCoefficientMagnitude;
 	}
+
+	double EvaluatePostStallDragCoefficientIncrement(
+		const C152::FlightDynamics::
+		FAerodynamicModelConfiguration& Configuration,
+		const double AngleOfAttackRadians)
+	{
+		if (!Configuration.bEnablePostStallDrag)
+		{
+			return 0.0;
+		}
+
+		const double ZeroLiftAngleRadians =
+			-Configuration.LiftCoefficientAtZeroAlpha
+			/ Configuration.LiftCurveSlopePerRadian;
+
+		const double AbsoluteRelativeAngleRadians =
+			std::abs(
+				AngleOfAttackRadians
+				- ZeroLiftAngleRadians);
+
+		const double StallAngleMagnitudeRadians =
+			Configuration.MaximumLiftCoefficient
+			/ Configuration.LiftCurveSlopePerRadian;
+
+		const double StallSine =
+			std::sin(StallAngleMagnitudeRadians);
+
+		const double IncidenceSine =
+			std::sin(AbsoluteRelativeAngleRadians);
+
+		const double StallIncidenceFactor =
+			StallSine * StallSine;
+
+		const double IncidenceFactor =
+			IncidenceSine * IncidenceSine;
+
+		const double AvailableIncidenceRange =
+			1.0 - StallIncidenceFactor;
+
+		const double NormalizedDragRise =
+			std::clamp(
+				(IncidenceFactor
+					- StallIncidenceFactor)
+				/ AvailableIncidenceRange,
+				0.0,
+				1.0);
+
+		// Smoothstep provides zero slope at the stall boundary and
+		// at the maximum broadside drag condition.
+		const double SmoothedDragRise =
+			NormalizedDragRise
+			* NormalizedDragRise
+			* (3.0 - 2.0 * NormalizedDragRise);
+
+		return Configuration
+			.MaximumPostStallDragCoefficientIncrement
+			* SmoothedDragRise;
+	}
 }
 
 namespace C152::FlightDynamics
@@ -186,7 +247,9 @@ namespace C152::FlightDynamics
 				YawMomentPerRudderRadian)
 			&& std::isfinite(MaximumLiftCoefficient)
 			&& std::isfinite(StallTransitionWidthRadians)
-			&& std::isfinite(PostStallLiftSlopePerRadian);
+			&& std::isfinite(PostStallLiftSlopePerRadian)
+			&& std::isfinite(
+			MaximumPostStallDragCoefficientIncrement);
 
 		if (!bValuesAreFinite)
 		{
@@ -201,35 +264,52 @@ namespace C152::FlightDynamics
 			&& ReferenceSpanMeters
 		> AerodynamicModelConstants::MinimumPositiveValue
 			&& ZeroLiftDragCoefficient >= 0.0
-			&& InducedDragFactor >= 0.0;
+			&& InducedDragFactor >= 0.0
+			&& MaximumPostStallDragCoefficientIncrement >= 0.0;
 
 		if (!bBaseConfigurationIsValid)
 		{
 			return false;
 		}
+		double StallAngleMagnitudeRadians = 0.0;
 
-		if (!bEnableNonlinearLift)
+		if (bEnableNonlinearLift)
 		{
-			return true;
+			if (LiftCurveSlopePerRadian
+				<= AerodynamicModelConstants::MinimumPositiveValue
+				|| MaximumLiftCoefficient
+				<= std::abs(LiftCoefficientAtZeroAlpha)
+				|| StallTransitionWidthRadians
+				<= AerodynamicModelConstants::MinimumPositiveValue
+				|| PostStallLiftSlopePerRadian >= 0.0)
+			{
+				return false;
+			}
+
+			StallAngleMagnitudeRadians =
+				MaximumLiftCoefficient
+				/ LiftCurveSlopePerRadian;
+
+			if (StallTransitionWidthRadians
+				>= StallAngleMagnitudeRadians)
+			{
+				return false;
+			}
 		}
 
-		if (LiftCurveSlopePerRadian
-			<= AerodynamicModelConstants::MinimumPositiveValue
-			|| MaximumLiftCoefficient
-			<= std::abs(LiftCoefficientAtZeroAlpha)
-			|| StallTransitionWidthRadians
-			<= AerodynamicModelConstants::MinimumPositiveValue
-			|| PostStallLiftSlopePerRadian >= 0.0)
+		if (bEnablePostStallDrag)
 		{
-			return false;
+			if (!bEnableNonlinearLift
+				|| MaximumPostStallDragCoefficientIncrement
+				<= AerodynamicModelConstants::MinimumPositiveValue
+				|| StallAngleMagnitudeRadians
+				>= AerodynamicModelConstants::HalfPiRadians)
+			{
+				return false;
+			}
 		}
 
-		const double StallAngleMagnitudeRadians =
-			MaximumLiftCoefficient
-			/ LiftCurveSlopePerRadian;
-
-		return StallTransitionWidthRadians
-			< StallAngleMagnitudeRadians;
+		return true;
 	}
 
 	bool FAerodynamicModel::SetConfiguration(
@@ -329,11 +409,18 @@ namespace C152::FlightDynamics
 			+ Configuration.LiftCoefficientPerElevatorRadian
 			* ControlSurfaceState.ElevatorRad;
 
+		const double PostStallDragCoefficientIncrement =
+			AerodynamicModelInternal::
+			EvaluatePostStallDragCoefficientIncrement(
+				Configuration,
+				AirData.AngleOfAttackRadians);
+
 		Coefficients.DragCoefficient =
 			Configuration.ZeroLiftDragCoefficient
 			+ Configuration.InducedDragFactor
 			* Coefficients.LiftCoefficient
-			* Coefficients.LiftCoefficient;
+			* Coefficients.LiftCoefficient
+			+ PostStallDragCoefficientIncrement;
 
 		Coefficients.PitchMomentCoefficient =
 			Configuration.PitchMomentCoefficientAtZeroAlpha

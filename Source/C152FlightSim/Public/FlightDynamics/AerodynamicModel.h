@@ -26,6 +26,11 @@ namespace C152::FlightDynamics
 		double ZeroLiftDragCoefficient = 0.0;
 		double InducedDragFactor = 0.0;
 
+		// Additional drag rise beyond stall. The maximum increment is
+		// reached at ninety degrees of relative incidence.
+		bool bEnablePostStallDrag = false;
+		double MaximumPostStallDragCoefficientIncrement = 0.0;
+
 		double PitchMomentCoefficientAtZeroAlpha = 0.0;
 		double PitchMomentSlopePerRadian = 0.0;
 		double PitchDampingDerivative = 0.0;
