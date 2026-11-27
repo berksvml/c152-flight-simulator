@@ -70,6 +70,27 @@ namespace C152::FlightDynamics
 		bool IsValid() const;
 	};
 
+	struct FC152PerformanceReference
+	{
+		// Published 1979 Cessna Model 152 POH reference comditions.
+		double ReferenceMassKilograms = 0.0;
+
+		double FlapsUpPowerOffStallSpeedCalibratedMetersPerSecond = 0.0;
+
+		double MaximumGlideSpeedIndicatedMetersPerSecond = 0.0;
+
+		double SeaLevelMaximumRateOfClimbSpeedIndicatedMetersPerSecond = 0.0;
+
+		double SeaLevelMaximumRateOfClimbMetersPerSecond = 0.0;
+
+		double CruisePressureAltitudeMeters = 0.0;
+		double CruisePowerFraction = 0.0;
+		double CruiseTrueAirspeedMetersPerSecond = 0.0;
+
+		[[nodiscard]]
+		bool IsValid() const;
+	};
+
 	struct FC152AircraftConfiguration
 	{
 		FC152MassAndBalanceLimits MassAndBalance{};
@@ -83,6 +104,7 @@ namespace C152::FlightDynamics
 		FAircraftMassProperties DevelopmentMassPropertiesEstimate{};
 
 		FC152PropulsionReference Propulsion{};
+		FC152PerformanceReference Performance{};
 
 		FPropulsionModelConfiguration
 			DevelopmentPropulsionEstimate{};

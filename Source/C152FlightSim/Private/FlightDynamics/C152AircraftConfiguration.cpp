@@ -39,6 +39,14 @@ namespace C152AircraftConfigurationConstants
 	constexpr double SecondsPerHour =
 		3600.0;
 
+	constexpr double MetersPerSecondPerKnot = 1852.0 / SecondsPerHour;
+
+	constexpr double FeetPerMinuteToMetersPerSecond(
+		const double FeerPerMinute)
+	{
+		return FeerPerMinute * MetersPerFoot / SecondsPerMinute;
+	}
+
 	constexpr double FuelWeightPoundsPerUsGallon =
 		6.0;
 
@@ -285,6 +293,51 @@ namespace C152::FlightDynamics
 			>= MinimumPropellerDiameterMeters;
 	}
 
+	bool FC152PerformanceReference::IsValid() const
+	{
+		const bool bValuesAreFinite =
+			std::isfinite(ReferenceMassKilograms)
+			&& std::isfinite(
+				FlapsUpPowerOffStallSpeedCalibratedMetersPerSecond)
+			&& std::isfinite(
+				MaximumGlideSpeedIndicatedMetersPerSecond)
+			&& std::isfinite(
+				SeaLevelMaximumRateOfClimbSpeedIndicatedMetersPerSecond)
+			&& std::isfinite(
+				SeaLevelMaximumRateOfClimbMetersPerSecond)
+			&& std::isfinite(CruisePressureAltitudeMeters)
+			&& std::isfinite(CruisePowerFraction)
+			&& std::isfinite(
+				CruiseTrueAirspeedMetersPerSecond);
+
+		if (!bValuesAreFinite)
+		{
+			return false;
+		}
+
+		constexpr double MinimumAllowedPositiveValue =
+			C152AircraftConfigurationConstants::
+			MinimumPositiveValue;
+
+		return ReferenceMassKilograms
+			> MinimumAllowedPositiveValue
+			&& FlapsUpPowerOffStallSpeedCalibratedMetersPerSecond
+			> MinimumAllowedPositiveValue
+			&& MaximumGlideSpeedIndicatedMetersPerSecond
+			> MinimumAllowedPositiveValue
+			&& SeaLevelMaximumRateOfClimbSpeedIndicatedMetersPerSecond
+			> MinimumAllowedPositiveValue
+			&& SeaLevelMaximumRateOfClimbMetersPerSecond
+			> MinimumAllowedPositiveValue
+			&& CruisePressureAltitudeMeters
+			> MinimumAllowedPositiveValue
+			&& CruisePowerFraction
+			> MinimumAllowedPositiveValue
+			&& CruisePowerFraction <= 1.0
+			&& CruiseTrueAirspeedMetersPerSecond
+			> MinimumAllowedPositiveValue;
+	}
+
 	bool FC152AircraftConfiguration::
 		TryGetDevelopmentPowerplantConfiguration(
 			FPowerplantModelConfiguration&
@@ -320,6 +373,7 @@ namespace C152::FlightDynamics
 		return MassAndBalance.IsValid()
 			&& Geometry.IsValid()
 			&& Propulsion.IsValid()
+			&& Performance.IsValid()
 			&& DevelopmentMassPropertiesEstimate.IsValid()
 			&& DevelopmentAerodynamicEstimate.IsValid()
 			&& DevelopmentPropulsionEstimate.IsValid()
@@ -530,6 +584,55 @@ namespace C152::FlightDynamics
 			36.5
 			* C152AircraftConfigurationConstants::
 			MetersPerInch;
+
+		FC152PerformanceReference& Performance =
+			Configuration.Performance;
+
+		// Cessna 1979 Model 152 POH, Figure 5-3.
+		// Power off, flaps up, 1670 lb, most rearward C.G.
+		Performance.ReferenceMassKilograms =
+			Configuration.MassAndBalance
+			.MaximumTakeoffMassKilograms;
+
+		Performance
+			.FlapsUpPowerOffStallSpeedCalibratedMetersPerSecond =
+			48.0
+			* C152AircraftConfigurationConstants::
+			MetersPerSecondPerKnot;
+
+		// Cessna 1979 Model 152 POH, Section 3.
+		Performance.MaximumGlideSpeedIndicatedMetersPerSecond =
+			60.0
+			* C152AircraftConfigurationConstants::
+			MetersPerSecondPerKnot;
+
+		// Cessna 1979 Model 152 POH, Figure 5-6.
+		// Sea level, standard temperature, flaps up,
+		// full throttle, 1670 lb.
+		Performance
+			.SeaLevelMaximumRateOfClimbSpeedIndicatedMetersPerSecond =
+			67.0
+			* C152AircraftConfigurationConstants::
+			MetersPerSecondPerKnot;
+
+		Performance.SeaLevelMaximumRateOfClimbMetersPerSecond =
+			C152AircraftConfigurationConstants::
+			FeetPerMinuteToMetersPerSecond(715.0);
+
+		// Cessna 1979 Model 152 POH, cruise performance.
+		// 8000 ft pressure altitude, 75 percent power,
+		// standard temperature, 1670 lb.
+		Performance.CruisePressureAltitudeMeters =
+			8000.0
+			* C152AircraftConfigurationConstants::
+			MetersPerFoot;
+
+		Performance.CruisePowerFraction = 0.75;
+
+		Performance.CruiseTrueAirspeedMetersPerSecond =
+			107.0
+			* C152AircraftConfigurationConstants::
+			MetersPerSecondPerKnot;
 
 		// Lycoming O-235-L2C reference rating.
 		Configuration.Propulsion.RatedPowerWatts =

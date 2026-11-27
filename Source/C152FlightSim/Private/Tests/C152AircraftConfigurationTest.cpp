@@ -815,4 +815,82 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FC152AircraftConfigurationPerformanceReferenceTest,
+	"C152FlightSim.FlightDynamics.AircraftConfiguration.PerformanceReference",
+	EAutomationTestFlags::EditorContext |
+	EAutomationTestFlags::EngineFilter)
+
+	bool FC152AircraftConfigurationPerformanceReferenceTest::RunTest(
+		const FString& Parameters)
+{
+	using namespace C152::FlightDynamics;
+
+	(void)Parameters;
+
+	const FC152AircraftConfiguration Configuration =
+		FC152AircraftConfiguration::Create1979Model152();
+
+	const FC152PerformanceReference& Performance =
+		Configuration.Performance;
+
+	TestTrue(
+		TEXT("Published performance reference is valid"),
+		Performance.IsValid());
+
+	TestTrue(
+		TEXT("Reference mass is 1670 lb"),
+		IsAircraftConfigurationValueNear(
+			Performance.ReferenceMassKilograms,
+			757.4992579));
+
+	TestTrue(
+		TEXT("Flaps-up power-off stall speed is 48 KCAS"),
+		IsAircraftConfigurationValueNear(
+			Performance
+			.FlapsUpPowerOffStallSpeedCalibratedMetersPerSecond,
+			24.693333333333335));
+
+	TestTrue(
+		TEXT("Maximum glide speed is 60 KIAS"),
+		IsAircraftConfigurationValueNear(
+			Performance
+			.MaximumGlideSpeedIndicatedMetersPerSecond,
+			30.866666666666667));
+
+	TestTrue(
+		TEXT("Sea-level maximum climb speed is 67 KIAS"),
+		IsAircraftConfigurationValueNear(
+			Performance
+			.SeaLevelMaximumRateOfClimbSpeedIndicatedMetersPerSecond,
+			34.467777777777776));
+
+	TestTrue(
+		TEXT("Sea-level maximum rate of climb is 715 ft per minute"),
+		IsAircraftConfigurationValueNear(
+			Performance
+			.SeaLevelMaximumRateOfClimbMetersPerSecond,
+			3.6322));
+
+	TestTrue(
+		TEXT("Cruise reference altitude is 8000 feet"),
+		IsAircraftConfigurationValueNear(
+			Performance.CruisePressureAltitudeMeters,
+			2438.4));
+
+	TestTrue(
+		TEXT("Cruise reference uses 75 percent power"),
+		IsAircraftConfigurationValueNear(
+			Performance.CruisePowerFraction,
+			0.75));
+
+	TestTrue(
+		TEXT("Cruise reference speed is 107 KTAS"),
+		IsAircraftConfigurationValueNear(
+			Performance
+			.CruiseTrueAirspeedMetersPerSecond,
+			55.04555555555556));
+
+	return true;
+}
 #endif
