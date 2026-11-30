@@ -249,7 +249,9 @@ namespace C152::FlightDynamics
 			&& std::isfinite(StallTransitionWidthRadians)
 			&& std::isfinite(PostStallLiftSlopePerRadian)
 			&& std::isfinite(
-			MaximumPostStallDragCoefficientIncrement);
+				MaximumPostStallDragCoefficientIncrement)
+			&& std::isfinite(
+				PowerOffDragCoefficientIncrement);
 
 		if (!bValuesAreFinite)
 		{
@@ -265,7 +267,8 @@ namespace C152::FlightDynamics
 		> AerodynamicModelConstants::MinimumPositiveValue
 			&& ZeroLiftDragCoefficient >= 0.0
 			&& InducedDragFactor >= 0.0
-			&& MaximumPostStallDragCoefficientIncrement >= 0.0;
+			&& MaximumPostStallDragCoefficientIncrement >= 0.0
+			&& PowerOffDragCoefficientIncrement >= 0.0;
 
 		if (!bBaseConfigurationIsValid)
 		{
@@ -358,12 +361,15 @@ namespace C152::FlightDynamics
 			&& AngularRateBodyRadiansPerSecond.IsFinite()
 			&& std::isfinite(ControlSurfaceState.ElevatorRad)
 			&& std::isfinite(ControlSurfaceState.AileronRad)
-			&& std::isfinite(ControlSurfaceState.RudderRad);
+			&& std::isfinite(ControlSurfaceState.RudderRad)
+			&& std::isfinite(ControlSurfaceState.Throttle);
 
 		if (!bIsConfigured
 			|| !bInputsAreFinite
 			|| AirData.TrueAirspeedMetersPerSecond < 0.0
-			|| AirData.DynamicPressurePascals < 0.0)
+			|| AirData.DynamicPressurePascals < 0.0
+			|| ControlSurfaceState.Throttle < 0.0
+			|| ControlSurfaceState.Throttle > 1.0)
 		{
 			return false;
 		}
@@ -415,8 +421,13 @@ namespace C152::FlightDynamics
 				Configuration,
 				AirData.AngleOfAttackRadians);
 
+		const double PowerOffDragContribution =
+			Configuration.PowerOffDragCoefficientIncrement
+			* (1.0 - ControlSurfaceState.Throttle);
+
 		Coefficients.DragCoefficient =
 			Configuration.ZeroLiftDragCoefficient
+			+ PowerOffDragContribution
 			+ Configuration.InducedDragFactor
 			* Coefficients.LiftCoefficient
 			* Coefficients.LiftCoefficient

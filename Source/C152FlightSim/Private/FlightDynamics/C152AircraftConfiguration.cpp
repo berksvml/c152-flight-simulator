@@ -111,6 +111,14 @@ namespace C152AircraftConfigurationConstants
 	constexpr double
 		DevelopmentMaximumPostStallDragCoefficientIncrement =
 		1.0;
+
+	constexpr double
+		DevelopmentPoweredZeroLiftDragCoefficient =
+		0.03146;
+
+	constexpr double
+		DevelopmentPowerOffDragCoefficientIncrement =
+		0.01274;
 }
 
 namespace C152::FlightDynamics
@@ -460,7 +468,12 @@ namespace C152::FlightDynamics
 			-0.30;
 
 		Aerodynamics.ZeroLiftDragCoefficient =
-			0.0442;
+			C152AircraftConfigurationConstants::
+			DevelopmentPoweredZeroLiftDragCoefficient;
+
+		Aerodynamics.PowerOffDragCoefficientIncrement =
+			C152AircraftConfigurationConstants::
+			DevelopmentPowerOffDragCoefficientIncrement;
 
 		Aerodynamics.InducedDragFactor =
 			0.0599;

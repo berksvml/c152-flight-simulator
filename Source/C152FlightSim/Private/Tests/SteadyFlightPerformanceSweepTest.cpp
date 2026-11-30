@@ -248,7 +248,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 		SteadyFlightPerformanceSweepTestData::
 		IsSteadyFlightSweepValueNear(
 			MiddlePoint.AngleOfAttackRadians,
-			0.1108373201,
+			0.1109320431,
 			1.0e-6));
 
 	TestTrue(
@@ -256,7 +256,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 		SteadyFlightPerformanceSweepTestData::
 		IsSteadyFlightSweepValueNear(
 			MiddlePoint.Throttle,
-			0.3323451575,
+			0.3143755363,
 			1.0e-6));
 
 	FSteadyFlightSweepRequest InvalidRequest =

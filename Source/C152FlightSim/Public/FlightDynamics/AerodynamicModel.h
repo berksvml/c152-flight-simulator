@@ -28,6 +28,7 @@ namespace C152::FlightDynamics
 
 		// Additional drag rise beyond stall. The maximum increment is
 		// reached at ninety degrees of relative incidence.
+		double PowerOffDragCoefficientIncrement = 0.0;
 		bool bEnablePostStallDrag = false;
 		double MaximumPostStallDragCoefficientIncrement = 0.0;
 

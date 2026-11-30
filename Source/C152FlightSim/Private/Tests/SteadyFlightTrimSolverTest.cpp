@@ -195,7 +195,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 		SteadyFlightTrimSolverTestData::
 		IsSteadyFlightTrimValueNear(
 			Result.AngleOfAttackRadians,
-			0.1108373201,
+			0.1109320431,
 			1.0e-6));
 
 	TestTrue(
@@ -203,7 +203,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 		SteadyFlightTrimSolverTestData::
 		IsSteadyFlightTrimValueNear(
 			Result.ElevatorRadians,
-			0.0351544146,
+			0.0352233041,
 			1.0e-6));
 
 	TestTrue(
@@ -211,7 +211,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 		SteadyFlightTrimSolverTestData::
 		IsSteadyFlightTrimValueNear(
 			Result.Throttle,
-			0.3323451575,
+			0.3143755363,
 			1.0e-6));
 
 	TestTrue(

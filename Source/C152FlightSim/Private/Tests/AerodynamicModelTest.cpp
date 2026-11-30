@@ -761,4 +761,138 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 	return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FAerodynamicPowerDependentDragTest,
+	"C152FlightSim.FlightDynamics."
+	"Aerodynamics.PowerDependentDrag",
+	EAutomationTestFlags::EditorContext
+	| EAutomationTestFlags::EngineFilter)
+
+	bool FAerodynamicPowerDependentDragTest::RunTest(
+		const FString& Parameters)
+{
+	using namespace C152::FlightDynamics;
+
+	(void)Parameters;
+
+	FAerodynamicModelConfiguration Configuration =
+		AerodynamicModelTestData::
+		CreateTestConfiguration();
+
+	Configuration.PowerOffDragCoefficientIncrement =
+		0.03;
+
+	FAerodynamicModel Model;
+
+	TestTrue(
+		TEXT("Power-dependent drag configuration is accepted"),
+		Model.SetConfiguration(Configuration));
+
+	FAirData AirData{};
+
+	AirData.TrueAirspeedMetersPerSecond =
+		20.0;
+
+	AirData.DynamicPressurePascals =
+		100.0;
+
+	AirData.AngleOfAttackRadians =
+		0.0;
+
+	const FVector3 AngularRateBody{};
+
+	FControlSurfaceState PowerOffControls{};
+	PowerOffControls.Throttle = 0.0;
+
+	FBodyForcesAndMoments PowerOffLoads{};
+	FAerodynamicCoefficients PowerOffCoefficients{};
+
+	TestTrue(
+		TEXT("Power-off aerodynamic evaluation succeeds"),
+		Model.TryEvaluate(
+			AirData,
+			AngularRateBody,
+			PowerOffControls,
+			PowerOffLoads,
+			PowerOffCoefficients));
+
+	FControlSurfaceState PoweredControls{};
+	PoweredControls.Throttle = 1.0;
+
+	FBodyForcesAndMoments PoweredLoads{};
+	FAerodynamicCoefficients PoweredCoefficients{};
+
+	TestTrue(
+		TEXT("Powered aerodynamic evaluation succeeds"),
+		Model.TryEvaluate(
+			AirData,
+			AngularRateBody,
+			PoweredControls,
+			PoweredLoads,
+			PoweredCoefficients));
+
+	TestTrue(
+		TEXT("Powered drag excludes the power-off increment"),
+		AerodynamicModelTestData::
+		IsAerodynamicModelValueNear(
+			PoweredCoefficients.DragCoefficient,
+			0.036));
+
+	TestTrue(
+		TEXT("Power-off drag includes the configured increment"),
+		AerodynamicModelTestData::
+		IsAerodynamicModelValueNear(
+			PowerOffCoefficients.DragCoefficient,
+			0.066));
+
+	TestTrue(
+		TEXT("Power state does not change lift coefficient"),
+		AerodynamicModelTestData::
+		IsAerodynamicModelValueNear(
+			PowerOffCoefficients.LiftCoefficient,
+			PoweredCoefficients.LiftCoefficient));
+
+	TestTrue(
+		TEXT("Power-off drag exceeds powered drag"),
+		PowerOffCoefficients.DragCoefficient
+		> PoweredCoefficients.DragCoefficient);
+
+		FAerodynamicModelConfiguration InvalidConfiguration =
+			Configuration;
+
+		InvalidConfiguration.PowerOffDragCoefficientIncrement =
+			-0.01;
+
+		TestFalse(
+			TEXT("Negative power-off drag increment is rejected"),
+			InvalidConfiguration.IsValid());
+
+		FControlSurfaceState InvalidControls =
+			PoweredControls;
+
+		InvalidControls.Throttle =
+			1.01;
+
+		FBodyForcesAndMoments PreservedLoads{};
+		PreservedLoads.ForceBodyNewtons.X = 123.0;
+
+		FAerodynamicCoefficients PreservedCoefficients{};
+		PreservedCoefficients.DragCoefficient = 456.0;
+
+		TestFalse(
+			TEXT("Out-of-range aerodynamic throttle is rejected"),
+			Model.TryEvaluate(
+				AirData,
+				AngularRateBody,
+				InvalidControls,
+				PreservedLoads,
+				PreservedCoefficients));
+
+		TestTrue(
+			TEXT("Rejected throttle preserves output arguments"),
+			PreservedLoads.ForceBodyNewtons.X == 123.0
+			&& PreservedCoefficients.DragCoefficient == 456.0);
+
+		return true;
+}
 #endif

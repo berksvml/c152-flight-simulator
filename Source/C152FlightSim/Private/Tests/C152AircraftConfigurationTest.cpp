@@ -410,16 +410,20 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 			Configuration.Geometry
 			.GetEquivalentRectangularChordMeters()));
 
+	const double PowerOffZeroLiftDragCoefficient =
+		Aerodynamics.ZeroLiftDragCoefficient
+		+ Aerodynamics.PowerOffDragCoefficientIncrement;
+
 	const double BestGlideLiftCoefficient =
 		std::sqrt(
-			Aerodynamics.ZeroLiftDragCoefficient
+			PowerOffZeroLiftDragCoefficient
 			/ Aerodynamics.InducedDragFactor);
 
 	const double MaximumLiftToDragRatio =
 		1.0
 		/ (2.0
 			* std::sqrt(
-				Aerodynamics.ZeroLiftDragCoefficient
+				PowerOffZeroLiftDragCoefficient
 				* Aerodynamics.InducedDragFactor));
 
 	TestTrue(
@@ -495,6 +499,24 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 			Aerodynamics
 			.MaximumPostStallDragCoefficientIncrement,
 			1.0));
+
+	TestTrue(
+		TEXT("Powered zero-lift drag matches cruise calibration"),
+		IsAircraftConfigurationValueNear(
+			Aerodynamics.ZeroLiftDragCoefficient,
+			0.03146));
+
+	TestTrue(
+		TEXT("Power-off drag increment matches development calibration"),
+		IsAircraftConfigurationValueNear(
+			Aerodynamics.PowerOffDragCoefficientIncrement,
+			0.01274));
+
+	TestTrue(
+		TEXT("Power-off drag polar preserves the glide calibration"),
+		IsAircraftConfigurationValueNear(
+			PowerOffZeroLiftDragCoefficient,
+			0.0442));
 
 	return true;
 }
