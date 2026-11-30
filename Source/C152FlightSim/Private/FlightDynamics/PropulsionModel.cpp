@@ -36,6 +36,33 @@ namespace PropulsionModelConstants
 			* PowerDeliveredToAirWatts
 			* PowerDeliveredToAirWatts;
 	}
+
+	double EvaluateProfileEfficiency(
+		const C152::FlightDynamics::
+		FPropulsionModelConfiguration& Configuration,
+		const double AxialAirspeedMetersPerSecond)
+	{
+		if (!Configuration
+			.bEnableAirspeedDependentProfileEfficiency)
+		{
+			return Configuration.PropellerProfileEfficiency;
+		}
+
+		const double InterpolationRatio =
+			std::clamp(
+				AxialAirspeedMetersPerSecond
+				/ Configuration
+				.ProfileEfficiencyReferenceAirspeedMetersPerSecond,
+				0.0,
+				1.0);
+
+		return Configuration
+			.StaticPropellerProfileEfficiency
+			+ InterpolationRatio
+			* (Configuration.PropellerProfileEfficiency
+				- Configuration
+				.StaticPropellerProfileEfficiency);
+	}
 }
 
 namespace C152::FlightDynamics
@@ -48,6 +75,10 @@ namespace C152::FlightDynamics
 			&& std::isfinite(
 				PropellerProfileEfficiency)
 			&& std::isfinite(
+				StaticPropellerProfileEfficiency)
+			&& std::isfinite(
+				ProfileEfficiencyReferenceAirspeedMetersPerSecond)
+			&& std::isfinite(
 				SeaLevelDensityKilogramsPerCubicMeter);
 
 		if (!bValuesAreFinite)
@@ -55,18 +86,41 @@ namespace C152::FlightDynamics
 			return false;
 		}
 
-		return RatedPowerWatts
-				> PropulsionModelConstants::
+		const bool bBaseConfigurationIsValid =
+			RatedPowerWatts
+			> PropulsionModelConstants::
 			MinimumPositiveValue
 			&& PropellerDiameterMeters
-				> PropulsionModelConstants::
+			> PropulsionModelConstants::
 			MinimumPositiveValue
 			&& PropellerProfileEfficiency
-				> PropulsionModelConstants::
+			> PropulsionModelConstants::
 			MinimumPositiveValue
 			&& PropellerProfileEfficiency <= 1.0
+			&& StaticPropellerProfileEfficiency >= 0.0
+			&& ProfileEfficiencyReferenceAirspeedMetersPerSecond
+			>= 0.0
 			&& SeaLevelDensityKilogramsPerCubicMeter
-				> PropulsionModelConstants::
+			> PropulsionModelConstants::
+			MinimumPositiveValue;
+
+		if (!bBaseConfigurationIsValid)
+		{
+			return false;
+		}
+
+		if (!bEnableAirspeedDependentProfileEfficiency)
+		{
+			return true;
+		}
+
+		return StaticPropellerProfileEfficiency
+			> PropulsionModelConstants::
+			MinimumPositiveValue
+			&& StaticPropellerProfileEfficiency
+			<= PropellerProfileEfficiency
+			&& ProfileEfficiencyReferenceAirspeedMetersPerSecond
+			> PropulsionModelConstants::
 			MinimumPositiveValue;
 	}
 
@@ -148,9 +202,16 @@ namespace C152::FlightDynamics
 			* ThrottlePosition
 			* DensityPowerScale;
 
+		Propulsion.EffectivePropellerProfileEfficiency =
+			PropulsionModelConstants::
+			EvaluateProfileEfficiency(
+				Configuration,
+				AxialAirspeedMetersPerSecond);
+
 		Propulsion.PowerDeliveredToAirWatts =
 			Propulsion.BrakePowerWatts
-			* Configuration.PropellerProfileEfficiency;
+			* Propulsion
+			.EffectivePropellerProfileEfficiency;
 
 		const double PropellerRadiusMeters =
 			0.5
@@ -237,7 +298,9 @@ namespace C152::FlightDynamics
 			&& std::isfinite(
 				Propulsion.OverallPropulsiveEfficiency)
 			&& Loads.ForceBodyNewtons.IsFinite()
-			&& Loads.MomentBodyNewtonMeters.IsFinite();
+			&& Loads.MomentBodyNewtonMeters.IsFinite()
+			&& std::isfinite(
+				Propulsion.EffectivePropellerProfileEfficiency);
 
 		if (!bOutputsAreFinite)
 		{

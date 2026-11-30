@@ -119,6 +119,10 @@ namespace C152AircraftConfigurationConstants
 	constexpr double
 		DevelopmentPowerOffDragCoefficientIncrement =
 		0.01274;
+
+	constexpr double
+		DevelopmentStaticPropellerProfileEfficiency =
+		0.53376;
 }
 
 namespace C152::FlightDynamics
@@ -744,6 +748,19 @@ namespace C152::FlightDynamics
 
 		PropulsionEstimate.PropellerProfileEfficiency =
 			0.80;
+
+		PropulsionEstimate
+			.bEnableAirspeedDependentProfileEfficiency =
+			true;
+
+		PropulsionEstimate.StaticPropellerProfileEfficiency =
+			C152AircraftConfigurationConstants::
+			DevelopmentStaticPropellerProfileEfficiency;
+
+		PropulsionEstimate
+			.ProfileEfficiencyReferenceAirspeedMetersPerSecond =
+			Configuration.Performance
+			.CruiseTrueAirspeedMetersPerSecond;
 
 		PropulsionEstimate
 			.SeaLevelDensityKilogramsPerCubicMeter =

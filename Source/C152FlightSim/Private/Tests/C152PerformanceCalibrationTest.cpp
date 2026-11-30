@@ -3,6 +3,7 @@
 #include "FlightDynamics/C152AircraftConfiguration.h"
 #include "FlightDynamics/SteadyFlightTrimSolver.h"
 #include "FlightDynamics/StandardAtmosphere.h"
+#include "FlightDynamics/FixedThrottleFlightPathSolver.h"
 #include "Misc/AutomationTest.h"
 
 #include <cmath>
@@ -145,6 +146,128 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 		TEXT("Cruise solution remains inside throttle authority"),
 		TrimResult.Throttle >= 0.0
 		&& TrimResult.Throttle <= 1.0);
+
+	return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FC152MaximumRateOfClimbReferenceTest,
+	"C152FlightSim.FlightDynamics."
+	"Performance.ClimbReference",
+	EAutomationTestFlags::EditorContext
+	| EAutomationTestFlags::EngineFilter)
+
+	bool FC152MaximumRateOfClimbReferenceTest::RunTest(
+		const FString& Parameters)
+{
+	using namespace C152::FlightDynamics;
+
+	(void)Parameters;
+
+	const FC152AircraftConfiguration AircraftConfiguration =
+		FC152AircraftConfiguration::Create1979Model152();
+
+	FPowerplantModelConfiguration PowerplantConfiguration{};
+
+	if (!AircraftConfiguration
+		.TryGetDevelopmentPowerplantConfiguration(
+			PowerplantConfiguration))
+	{
+		AddError(
+			TEXT("Failed to create climb powerplant configuration."));
+
+		return false;
+	}
+
+	FAtmosphereState Atmosphere{};
+
+	if (!FStandardAtmosphere::TryEvaluate(
+		0.0,
+		Atmosphere))
+	{
+		AddError(
+			TEXT("Failed to evaluate sea-level atmosphere."));
+
+		return false;
+	}
+
+	FAircraftMassProperties ReferenceMassProperties =
+		AircraftConfiguration
+		.DevelopmentMassPropertiesEstimate;
+
+	ReferenceMassProperties.MassKilograms =
+		AircraftConfiguration.Performance
+		.ReferenceMassKilograms;
+
+	FFixedThrottleFlightPathRequest Request{};
+
+	Request.TrueAirspeedMetersPerSecond =
+		AircraftConfiguration.Performance
+		.SeaLevelMaximumRateOfClimbSpeedIndicatedMetersPerSecond;
+
+	Request.FixedThrottle =
+		1.0;
+
+	Request.InitialAngleOfAttackRadians =
+		DegreesToRadians(5.0);
+
+	FSteadyFlightTrimResult Result{};
+
+	const bool bSolved =
+		FFixedThrottleFlightPathSolver::TrySolve(
+			AircraftConfiguration
+			.DevelopmentAerodynamicEstimate,
+			PowerplantConfiguration.Propulsion,
+			ReferenceMassProperties,
+			Atmosphere,
+			Request,
+			Result);
+
+	TestTrue(
+		TEXT("Published maximum-climb condition converges"),
+		bSolved);
+
+	if (!bSolved)
+	{
+		return false;
+	}
+
+	const double ClimbRateMetersPerSecond =
+		Request.TrueAirspeedMetersPerSecond
+		* std::sin(
+			Result.FlightPathAngleRadians);
+
+	TestTrue(
+		TEXT("Maximum-climb trim residual meets tolerance"),
+		Result.NormalizedResidual <= 1.0e-8);
+
+	TestTrue(
+		TEXT("Maximum-climb condition uses full throttle"),
+		C152PerformanceCalibrationTestData::
+		IsC152PerformanceValueNear(
+			Result.Throttle,
+			1.0));
+
+	TestTrue(
+		TEXT("Maximum-climb flight path is positive"),
+		Result.FlightPathAngleRadians > 0.0);
+
+	TestTrue(
+		TEXT("Sea-level climb rate matches published 715 ft per minute"),
+		C152PerformanceCalibrationTestData::
+		IsC152PerformanceValueNear(
+			ClimbRateMetersPerSecond,
+			AircraftConfiguration.Performance
+			.SeaLevelMaximumRateOfClimbMetersPerSecond,
+			0.01));
+
+	TestTrue(
+		TEXT("Climb condition uses calibrated effective efficiency"),
+		C152PerformanceCalibrationTestData::
+		IsC152PerformanceValueNear(
+			Result.Propulsion
+			.EffectivePropellerProfileEfficiency,
+			0.6998,
+			0.001));
 
 	return true;
 }

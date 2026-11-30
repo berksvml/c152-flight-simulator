@@ -13,6 +13,12 @@ namespace C152::FlightDynamics
 		// This is an initial development parameter.
 		double PropellerProfileEfficiency = 0.0;
 
+		bool bEnableAirspeedDependentProfileEfficiency = false;
+
+		double StaticPropellerProfileEfficiency = 0.0;
+
+		double ProfileEfficiencyReferenceAirspeedMetersPerSecond = 0.0;
+
 		double SeaLevelDensityKilogramsPerCubicMeter =
 			1.225;
 
@@ -26,6 +32,7 @@ namespace C152::FlightDynamics
 		double PowerDeliveredToAirWatts = 0.0;
 		double ThrustNewtons = 0.0;
 		double OverallPropulsiveEfficiency = 0.0;
+		double EffectivePropellerProfileEfficiency = 0.0;
 	};
 
 	class FPropulsionModel final

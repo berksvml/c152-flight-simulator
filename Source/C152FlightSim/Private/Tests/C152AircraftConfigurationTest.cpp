@@ -581,6 +581,25 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 		TEXT("Aircraft configuration rejects invalid propulsion"),
 		InvalidConfiguration.IsValid());
 
+	TestTrue(
+		TEXT("Development propulsion enables efficiency scheduling"),
+		Propulsion
+		.bEnableAirspeedDependentProfileEfficiency);
+
+	TestTrue(
+		TEXT("Static profile efficiency matches climb calibration"),
+		IsAircraftConfigurationValueNear(
+			Propulsion.StaticPropellerProfileEfficiency,
+			0.53376));
+
+	TestTrue(
+		TEXT("Efficiency reference airspeed uses cruise reference"),
+		IsAircraftConfigurationValueNear(
+			Propulsion
+			.ProfileEfficiencyReferenceAirspeedMetersPerSecond,
+			Configuration.Performance
+			.CruiseTrueAirspeedMetersPerSecond));
+
 	return true;
 }
 

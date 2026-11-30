@@ -272,6 +272,146 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 		&& UnchangedOutput.ThrustNewtons == 123.0);
 
 	return true;
+
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPropulsionAirspeedDependentEfficiencyTest,
+	"C152FlightSim.FlightDynamics."
+	"Propulsion.AirspeedDependentEfficiency",
+	EAutomationTestFlags::EditorContext
+	| EAutomationTestFlags::EngineFilter)
+
+	bool FPropulsionAirspeedDependentEfficiencyTest::RunTest(
+		const FString& Parameters)
+{
+	using namespace C152::FlightDynamics;
+
+	(void)Parameters;
+
+	FPropulsionModelConfiguration Configuration =
+		PropulsionModelTestData::
+		MakeValidConfiguration();
+
+	Configuration
+		.bEnableAirspeedDependentProfileEfficiency =
+		true;
+
+	Configuration.StaticPropellerProfileEfficiency =
+		0.50;
+
+	Configuration
+		.ProfileEfficiencyReferenceAirspeedMetersPerSecond =
+		40.0;
+
+	FPropulsionModel Model;
+
+	TestTrue(
+		TEXT("Airspeed-dependent efficiency configuration is accepted"),
+		Model.SetConfiguration(Configuration));
+
+	const auto EvaluateAtAirspeed =
+		[&Model](
+			const double AxialAirspeedMetersPerSecond,
+			FPropulsionOutput& OutOutput)
+		{
+			FBodyForcesAndMoments Loads{};
+
+			return Model.TryEvaluate(
+				1.0,
+				1.225,
+				AxialAirspeedMetersPerSecond,
+				Loads,
+				OutOutput);
+		};
+
+	FPropulsionOutput StaticOutput{};
+	FPropulsionOutput MidpointOutput{};
+	FPropulsionOutput ReferenceOutput{};
+	FPropulsionOutput AboveReferenceOutput{};
+
+	const bool bAllEvaluationsSucceeded =
+		EvaluateAtAirspeed(
+			0.0,
+			StaticOutput)
+		&& EvaluateAtAirspeed(
+			20.0,
+			MidpointOutput)
+		&& EvaluateAtAirspeed(
+			40.0,
+			ReferenceOutput)
+		&& EvaluateAtAirspeed(
+			60.0,
+			AboveReferenceOutput);
+
+	TestTrue(
+		TEXT("Efficiency schedule evaluations succeed"),
+		bAllEvaluationsSucceeded);
+
+	TestTrue(
+		TEXT("Static condition uses static profile efficiency"),
+		PropulsionModelTestData::
+		IsPropulsionModelValueNear(
+			StaticOutput
+			.EffectivePropellerProfileEfficiency,
+			0.50));
+
+	TestTrue(
+		TEXT("Midpoint airspeed interpolates efficiency"),
+		PropulsionModelTestData::
+		IsPropulsionModelValueNear(
+			MidpointOutput
+			.EffectivePropellerProfileEfficiency,
+			0.65));
+
+	TestTrue(
+		TEXT("Reference airspeed reaches reference efficiency"),
+		PropulsionModelTestData::
+		IsPropulsionModelValueNear(
+			ReferenceOutput
+			.EffectivePropellerProfileEfficiency,
+			0.80));
+
+	TestTrue(
+		TEXT("Efficiency is clamped above reference airspeed"),
+		PropulsionModelTestData::
+		IsPropulsionModelValueNear(
+			AboveReferenceOutput
+			.EffectivePropellerProfileEfficiency,
+			0.80));
+
+	TestTrue(
+		TEXT("Delivered power follows effective efficiency"),
+		MidpointOutput.PowerDeliveredToAirWatts
+		> StaticOutput.PowerDeliveredToAirWatts
+		&& ReferenceOutput.PowerDeliveredToAirWatts
+		> MidpointOutput.PowerDeliveredToAirWatts
+		&& PropulsionModelTestData::
+		IsPropulsionModelValueNear(
+			ReferenceOutput.PowerDeliveredToAirWatts,
+			AboveReferenceOutput.PowerDeliveredToAirWatts));
+
+	FPropulsionModelConfiguration InvalidConfiguration =
+		Configuration;
+
+	InvalidConfiguration.StaticPropellerProfileEfficiency =
+		0.81;
+
+	TestFalse(
+		TEXT("Static efficiency above reference is rejected"),
+		InvalidConfiguration.IsValid());
+
+	InvalidConfiguration =
+		Configuration;
+
+	InvalidConfiguration
+		.ProfileEfficiencyReferenceAirspeedMetersPerSecond =
+		0.0;
+
+	TestFalse(
+		TEXT("Enabled schedule requires positive reference airspeed"),
+		InvalidConfiguration.IsValid());
+
+	return true;
 }
 
 #endif
