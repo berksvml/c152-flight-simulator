@@ -58,6 +58,7 @@ namespace C152::FlightDynamics
 	{
 		double AngleOfAttackRadians = 0.0;
 		double PitchAttitudeRadians = 0.0;
+		double FlightPathAngleRadians = 0.0;
 		double ElevatorRadians = 0.0;
 		double Throttle = 0.0;
 

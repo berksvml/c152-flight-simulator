@@ -175,6 +175,9 @@ namespace SteadyFlightTrimSolverInternal
 		Result.AngleOfAttackRadians =
 			Variables.AngleOfAttackRadians;
 
+		Result.FlightPathAngleRadians =
+			Request.FlightPathAngleRadians;
+
 		Result.PitchAttitudeRadians =
 			Variables.AngleOfAttackRadians
 			+ Request.FlightPathAngleRadians;
