@@ -3,6 +3,7 @@
 #include "FlightDynamics/C152AircraftConfiguration.h"
 #include "FlightDynamics/FixedThrottlePerformanceSweep.h"
 #include "Misc/AutomationTest.h"
+#include "CoreMinimal.h"
 
 #include <cmath>
 #include <limits>
@@ -11,6 +12,50 @@ namespace FixedThrottlePerformanceSweepTestData
 {
 	constexpr double MetersPerSecondPerKnot =
 		1852.0 / 3600.0;
+
+	static void LogC152DemoSweep(
+		const C152::FlightDynamics::FFixedThrottleSweepResult& Sweep,
+		const double MassKilograms,
+		const double FixedThrottle)
+	{
+		using C152::FlightDynamics::DegreesToRadians;
+
+		const bool bPowerOff = FixedThrottle == 0.0;
+		const TCHAR* Scenario = bPowerOff ? TEXT("Glide") : TEXT("Climb");
+
+		UE_LOG(LogTemp, Display,
+			TEXT("[C152 Demo] %s | ISA sea level | calm air | mass=%.1f kg | throttle=%.0f%%"),
+			Scenario, MassKilograms, 100.0 * FixedThrottle);
+
+		for (const auto& Point : Sweep.Points)
+		{
+			const double SpeedMetersPerSecond = Point.TrueAirspeedMetersPerSecond;
+			const double SpeedKnots = SpeedMetersPerSecond / MetersPerSecondPerKnot;
+
+			if (!Point.bSolutionConverged)
+			{
+				UE_LOG(LogTemp, Display,
+					TEXT("[C152 Demo] %s | TAS=%.1f kt | no converged trim"),
+					Scenario, SpeedKnots);
+				continue;
+			}
+
+			const auto& Trim = Point.Result;
+			const double Gamma = Trim.FlightPathAngleRadians;
+			const double SineGamma = std::sin(Gamma);
+			const double VerticalRateFeetPerMinute =
+				SpeedMetersPerSecond * SineGamma * (60.0 / 0.3048);
+
+			const FString Metric = bPowerOff && SineGamma < -1.0e-9
+				? FString::Printf(TEXT("glide ratio=%.3f:1"), std::cos(Gamma) / -SineGamma)
+				: FString::Printf(TEXT("vertical rate=%+.1f ft/min"), VerticalRateFeetPerMinute);
+
+			UE_LOG(LogTemp, Display,
+				TEXT("[C152 Demo] %s | TAS=%.1f kt | alpha=%+.2f deg | %s | residual=%.2e"),
+				Scenario, SpeedKnots, Trim.AngleOfAttackRadians / DegreesToRadians(1.0),
+				*Metric, Trim.NormalizedResidual);
+		}
+	}
 
 	bool IsFixedThrottleSweepValueNear(
 		const double Actual,
@@ -203,6 +248,11 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 		return false;
 	}
 
+	LogC152DemoSweep(
+		Result,
+		ReferenceMassProperties.MassKilograms,
+		Request.FirstPointRequest.FixedThrottle);
+
 	TestTrue(
 		TEXT("Maximum-glide sweep contains five points"),
 		Result.Points.size() == 5);
@@ -374,6 +424,11 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	{
 		return false;
 	}
+
+	LogC152DemoSweep(
+		Result,
+		ReferenceMassProperties.MassKilograms,
+		Request.FirstPointRequest.FixedThrottle);
 
 	TestTrue(
 		TEXT("Maximum-climb sweep contains five points"),
