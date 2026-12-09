@@ -529,4 +529,82 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FFixedThrottlePowerOffTrimBoundaryTest,
+	"C152FlightSim.FlightDynamics.FixedThrottleSweep.PowerOffTrimBoundary",
+	EAutomationTestFlags::EditorContext
+	| EAutomationTestFlags::EngineFilter)
+
+	bool FFixedThrottlePowerOffTrimBoundaryTest::RunTest(
+		const FString& Parameters)
+{
+	using namespace C152::FlightDynamics;
+	using namespace FixedThrottlePerformanceSweepTestData;
+
+	(void)Parameters;
+
+	FC152AircraftConfiguration AircraftConfiguration{};
+	FPropulsionModelConfiguration PropulsionConfiguration{};
+	FAtmosphereState Atmosphere{};
+
+	if (!TryCreateBaselineInputs(
+		AircraftConfiguration, PropulsionConfiguration, Atmosphere))
+	{
+		AddError(TEXT("Failed to create power-off trim boundary inputs."));
+		return false;
+	}
+
+	FAircraftMassProperties ReferenceMassProperties =
+		AircraftConfiguration.DevelopmentMassPropertiesEstimate;
+	ReferenceMassProperties.MassKilograms =
+		AircraftConfiguration.Performance.ReferenceMassKilograms;
+
+	// Regression for the current model configuration, not a POH stall test.
+	FFixedThrottleFlightPathRequest Request{};
+	Request.FixedThrottle = 0.0;
+	Request.TrueAirspeedMetersPerSecond = 48.51 * MetersPerSecondPerKnot;
+	Request.InitialAngleOfAttackRadians = DegreesToRadians(12.914);
+
+	FFixedThrottleFlightPathSolverSettings Settings{};
+	Settings.BracketScanIntervalCount = 2000;
+
+	FSteadyFlightTrimResult Trim{};
+	const bool bUpperPointConverged = FFixedThrottleFlightPathSolver::TrySolve(
+		AircraftConfiguration.DevelopmentAerodynamicEstimate,
+		PropulsionConfiguration,
+		ReferenceMassProperties,
+		Atmosphere,
+		Request,
+		Settings,
+		Trim);
+
+	if (!TestTrue(TEXT("Power-off trim converges at 48.51 kt TAS"),
+		bUpperPointConverged))
+	{
+		return false;
+	}
+
+	TestTrue(TEXT("The upper point satisfies the trim residual check"),
+		std::isfinite(Trim.NormalizedResidual)
+		&& Trim.NormalizedResidual <= 1.0e-8);
+
+	Request.TrueAirspeedMetersPerSecond = 48.50 * MetersPerSecondPerKnot;
+	Request.InitialAngleOfAttackRadians = Trim.AngleOfAttackRadians;
+
+	FSteadyFlightTrimResult LowerTrim{};
+	const bool bLowerPointConverged = FFixedThrottleFlightPathSolver::TrySolve(
+		AircraftConfiguration.DevelopmentAerodynamicEstimate,
+		PropulsionConfiguration,
+		ReferenceMassProperties,
+		Atmosphere,
+		Request,
+		Settings,
+		LowerTrim);
+
+	TestFalse(TEXT("No power-off trim is found at 48.50 kt TAS"),
+		bLowerPointConverged);
+
+	return true;
+}
+
 #endif
