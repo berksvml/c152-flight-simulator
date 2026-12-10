@@ -607,4 +607,219 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FC152GlideLongitudinalStaticStabilityTest,
+	"C152FlightSim.FlightDynamics.FixedThrottleSweep.GlideLongitudinalStaticStability",
+	EAutomationTestFlags::EditorContext
+	| EAutomationTestFlags::EngineFilter)
+
+	bool FC152GlideLongitudinalStaticStabilityTest::RunTest(
+		const FString& Parameters)
+{
+	using namespace C152::FlightDynamics;
+	using namespace FixedThrottlePerformanceSweepTestData;
+
+	(void)Parameters;
+
+	FC152AircraftConfiguration AircraftConfiguration{};
+	FPropulsionModelConfiguration PropulsionConfiguration{};
+	FAtmosphereState Atmosphere{};
+
+	if (!TryCreateBaselineInputs(
+		AircraftConfiguration, PropulsionConfiguration, Atmosphere))
+	{
+		AddError(TEXT("Failed to create glide stability test inputs."));
+		return false;
+	}
+
+	FAircraftMassProperties MassProperties =
+		AircraftConfiguration.DevelopmentMassPropertiesEstimate;
+	MassProperties.MassKilograms =
+		AircraftConfiguration.Performance.ReferenceMassKilograms;
+
+	const auto& AeroConfiguration =
+		AircraftConfiguration.DevelopmentAerodynamicEstimate;
+
+	FFixedThrottleFlightPathRequest Request{};
+	Request.TrueAirspeedMetersPerSecond = 60.0 * MetersPerSecondPerKnot;
+	Request.FixedThrottle = 0.0;
+	Request.InitialAngleOfAttackRadians = DegreesToRadians(8.0);
+
+	FSteadyFlightTrimResult Trim{};
+	if (!TestTrue(TEXT("Power-off glide trim converges at 60 kt TAS"),
+		FFixedThrottleFlightPathSolver::TrySolve(
+			AeroConfiguration, PropulsionConfiguration,
+			MassProperties, Atmosphere, Request, Trim)))
+	{
+		return false;
+	}
+
+	FAerodynamicModel AeroModel{};
+	if (!TestTrue(TEXT("Aerodynamic configuration is accepted"),
+		AeroModel.SetConfiguration(AeroConfiguration)))
+	{
+		return false;
+	}
+
+	const auto TryEvaluatePitchCoefficient =
+		[&](const double Alpha, double& OutCm)
+		{
+			// Rotate the air-relative velocity without changing its magnitude.
+			FAircraftState State = Trim.AircraftState;
+			const double Speed = Request.TrueAirspeedMetersPerSecond;
+			State.VelocityBodyMetersPerSecond = FVector3{
+				Speed * std::cos(Alpha),
+				0.0,
+				Speed * std::sin(Alpha)
+			};
+
+			FAirData AirData{};
+			if (!FAirDataModel::TryEvaluate(
+				State, Atmosphere, FVector3{}, AirData))
+			{
+				return false;
+			}
+
+			FBodyForcesAndMoments Loads{};
+			FAerodynamicCoefficients Coefficients{};
+			if (!AeroModel.TryEvaluate(
+				AirData, FVector3{}, Trim.ControlSurfaceState,
+				Loads, Coefficients))
+			{
+				return false;
+			}
+
+			OutCm = Coefficients.PitchMomentCoefficient;
+			return true;
+		};
+
+	const double AlphaStep = DegreesToRadians(0.5);
+	double CmBelow = 0.0;
+	double CmAbove = 0.0;
+
+	if (!TestTrue(TEXT("Both angle-of-attack perturbations evaluate"),
+		TryEvaluatePitchCoefficient(
+			Trim.AngleOfAttackRadians - AlphaStep, CmBelow)
+		&& TryEvaluatePitchCoefficient(
+			Trim.AngleOfAttackRadians + AlphaStep, CmAbove)))
+	{
+		return false;
+	}
+
+	const double CmTrim = Trim.AerodynamicCoefficients.PitchMomentCoefficient;
+	const double CmAlpha = (CmAbove - CmBelow) / (2.0 * AlphaStep);
+
+	TestTrue(TEXT("Lower angle of attack gives a nose-up moment increment"),
+		CmBelow > CmTrim);
+	TestTrue(TEXT("Higher angle of attack gives a nose-down moment increment"),
+		CmAbove < CmTrim);
+
+	AddInfo(FString::Printf(
+		TEXT("60 kt power-off glide: Cm_alpha = %+.6f per rad"),
+		CmAlpha));
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FC152GlidePitchDampingTest,
+	"C152FlightSim.FlightDynamics.FixedThrottleSweep.GlidePitchDamping",
+	EAutomationTestFlags::EditorContext
+	| EAutomationTestFlags::EngineFilter)
+
+	bool FC152GlidePitchDampingTest::RunTest(const FString& Parameters)
+{
+	using namespace C152::FlightDynamics;
+	using namespace FixedThrottlePerformanceSweepTestData;
+
+	(void)Parameters;
+
+	FC152AircraftConfiguration AircraftConfiguration{};
+	FPropulsionModelConfiguration PropulsionConfiguration{};
+	FAtmosphereState Atmosphere{};
+
+	if (!TryCreateBaselineInputs(
+		AircraftConfiguration, PropulsionConfiguration, Atmosphere))
+	{
+		AddError(TEXT("Failed to create glide pitch damping test inputs."));
+		return false;
+	}
+
+	FAircraftMassProperties MassProperties =
+		AircraftConfiguration.DevelopmentMassPropertiesEstimate;
+	MassProperties.MassKilograms =
+		AircraftConfiguration.Performance.ReferenceMassKilograms;
+
+	const auto& AeroConfiguration =
+		AircraftConfiguration.DevelopmentAerodynamicEstimate;
+
+	FFixedThrottleFlightPathRequest Request{};
+	Request.TrueAirspeedMetersPerSecond = 60.0 * MetersPerSecondPerKnot;
+	Request.FixedThrottle = 0.0;
+	Request.InitialAngleOfAttackRadians = DegreesToRadians(8.0);
+
+	FSteadyFlightTrimResult Trim{};
+	if (!TestTrue(TEXT("Power-off glide trim converges at 60 kt TAS"),
+		FFixedThrottleFlightPathSolver::TrySolve(
+			AeroConfiguration, PropulsionConfiguration,
+			MassProperties, Atmosphere, Request, Trim)))
+	{
+		return false;
+	}
+
+	FAerodynamicModel AeroModel{};
+	if (!TestTrue(TEXT("Aerodynamic configuration is accepted"),
+		AeroModel.SetConfiguration(AeroConfiguration)))
+	{
+		return false;
+	}
+
+	const auto TryEvaluatePitchCoefficient =
+		[&](double PitchRate, double& OutCm)
+		{
+			FBodyForcesAndMoments Loads{};
+			FAerodynamicCoefficients Coefficients{};
+
+			if (!AeroModel.TryEvaluate(
+				Trim.AirData, FVector3{ 0.0, PitchRate, 0.0 },
+				Trim.ControlSurfaceState, Loads, Coefficients))
+			{
+				return false;
+			}
+
+			OutCm = Coefficients.PitchMomentCoefficient;
+			return true;
+		};
+
+	const double PitchRateStep = DegreesToRadians(5.0);
+	double CmNegativeRate = 0.0;
+	double CmPositiveRate = 0.0;
+
+	if (!TestTrue(TEXT("Both pitch-rate perturbations evaluate"),
+		TryEvaluatePitchCoefficient(-PitchRateStep, CmNegativeRate)
+		&& TryEvaluatePitchCoefficient(PitchRateStep, CmPositiveRate)))
+	{
+		return false;
+	}
+
+	const double CmTrim = Trim.AerodynamicCoefficients.PitchMomentCoefficient;
+
+	TestTrue(TEXT("Nose-down rotation gives a nose-up moment increment"),
+		CmNegativeRate > CmTrim);
+	TestTrue(TEXT("Nose-up rotation gives a nose-down moment increment"),
+		CmPositiveRate < CmTrim);
+
+	const double NormalizedRateStep =
+		PitchRateStep * AeroConfiguration.ReferenceChordMeters
+		/ (2.0 * Trim.AirData.TrueAirspeedMetersPerSecond);
+
+	const double CmQ =
+		(CmPositiveRate - CmNegativeRate) / (2.0 * NormalizedRateStep);
+
+	AddInfo(FString::Printf(
+		TEXT("60 kt power-off glide: Cm_q = %+.6f (normalized pitch rate)"),
+		CmQ));
+
+	return true;
+}
 #endif
