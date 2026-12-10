@@ -4,7 +4,9 @@
 #include "FlightDynamics/FixedThrottlePerformanceSweep.h"
 #include "Misc/AutomationTest.h"
 #include "CoreMinimal.h"
+#include "FlightDynamics/C152Simulation.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -821,5 +823,197 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 		CmQ));
 
 	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FC152GlideTrimPropagationTest,
+	"C152FlightSim.FlightDynamics.FixedThrottleSweep.GlideTrimPropagation",
+	EAutomationTestFlags::EditorContext
+	| EAutomationTestFlags::EngineFilter)
+
+	static bool RunC152GlideTrimPropagationCase(
+		FAutomationTestBase& Test,
+		double InitialPitchRateRadiansPerSecond)
+{
+	using namespace C152::FlightDynamics;
+	using namespace FixedThrottlePerformanceSweepTestData;
+
+	FC152AircraftConfiguration AircraftConfiguration{};
+	FPropulsionModelConfiguration PropulsionConfiguration{};
+	FAtmosphereState Atmosphere{};
+
+	if (!TryCreateBaselineInputs(
+		AircraftConfiguration, PropulsionConfiguration, Atmosphere))
+	{
+		Test.AddError(TEXT("Failed to create glide propagation test inputs."));
+		return false;
+	}
+
+	FAircraftMassProperties MassProperties =
+		AircraftConfiguration.DevelopmentMassPropertiesEstimate;
+	MassProperties.MassKilograms =
+		AircraftConfiguration.Performance.ReferenceMassKilograms;
+
+	const auto& AeroConfiguration =
+		AircraftConfiguration.DevelopmentAerodynamicEstimate;
+
+	FFixedThrottleFlightPathRequest Request{};
+	Request.TrueAirspeedMetersPerSecond = 60.0 * MetersPerSecondPerKnot;
+	Request.FixedThrottle = 0.0;
+	Request.InitialAngleOfAttackRadians = DegreesToRadians(8.0);
+
+	FSteadyFlightTrimResult Trim{};
+	if (!Test.TestTrue(TEXT("Power-off glide trim converges at 60 kt TAS"),
+		FFixedThrottleFlightPathSolver::TrySolve(
+			AeroConfiguration, PropulsionConfiguration,
+			MassProperties, Atmosphere, Request, Trim)))
+	{
+		return false;
+	}
+
+	FAerodynamicModel AeroModel{};
+	FPropulsionModel PropulsionModel{};
+	if (!AeroModel.SetConfiguration(AeroConfiguration)
+		|| !PropulsionModel.SetConfiguration(PropulsionConfiguration))
+	{
+		Test.AddError(TEXT("Failed to configure the external load models."));
+		return false;
+	}
+
+	FC152Simulation Simulation{};
+	FC152SimulationConfiguration Dynamics{};
+	Dynamics.MassProperties = MassProperties;
+	Dynamics.GravityAccelerationNedMetersPerSecondSquared = FVector3{
+		0.0, 0.0, Request.GravityAccelerationMetersPerSecondSquared
+	};
+
+	if (!Test.TestTrue(TEXT("6-DoF dynamics configuration is accepted"),
+		Simulation.SetDynamicsConfiguration(Dynamics)))
+	{
+		return false;
+	}
+
+	// Leave the built-in aircraft models disabled. The external load
+	// models use the solved control state directly, with no actuator ramp.
+	FAircraftState InitialState = Trim.AircraftState;
+	InitialState.AngularRateBodyRadiansPerSecond.Y =
+		InitialPitchRateRadiansPerSecond;
+	Simulation.Reset(InitialState);
+	const double Dt = Simulation.GetFixedDeltaSeconds();
+
+	double MaxTasDrift = 0.0;
+	double MaxAlphaDrift = 0.0;
+	double MaxPitchRate = 0.0;
+	double EarlyPeakPitchRate = std::abs(InitialPitchRateRadiansPerSecond);
+	double LatePeakPitchRate = 0.0;
+
+	FAirData AirData = Trim.AirData;
+
+	for (int StepIndex = 0; StepIndex < 600; ++StepIndex)
+	{
+		const auto& State = Simulation.GetAircraftState();
+
+		FBodyForcesAndMoments AeroLoads{};
+		FAerodynamicCoefficients Coefficients{};
+		FBodyForcesAndMoments PropulsionLoads{};
+		FPropulsionOutput PropulsionOutput{};
+
+		if (!AeroModel.TryEvaluate(
+			AirData, State.AngularRateBodyRadiansPerSecond,
+			Trim.ControlSurfaceState, AeroLoads, Coefficients)
+			|| !PropulsionModel.TryEvaluate(
+				Trim.Throttle, Atmosphere.DensityKilogramsPerCubicMeter,
+				std::max(0.0, AirData.RelativeVelocityBodyMetersPerSecond.X),
+				PropulsionLoads, PropulsionOutput))
+		{
+			Test.AddError(TEXT("External load evaluation failed."));
+			return false;
+		}
+
+		AeroLoads.ForceBodyNewtons += PropulsionLoads.ForceBodyNewtons;
+		AeroLoads.MomentBodyNewtonMeters += PropulsionLoads.MomentBodyNewtonMeters;
+		Simulation.SetAppliedBodyLoads(AeroLoads);
+
+		const auto StepCount = Simulation.Advance(FControlCommand{}, Dt);
+		if (StepCount != 1U || !Simulation.WasLastDynamicsStepSuccessful())
+		{
+			Test.AddError(FString::Printf(
+				TEXT("Expected one successful 6-DoF step at index %d."),
+				StepIndex));
+			return false;
+		}
+
+		const auto& NextState = Simulation.GetAircraftState();
+		if (!FAirDataModel::TryEvaluate(
+			NextState, Atmosphere, FVector3{}, AirData)
+			|| !AirData.bFlowAnglesValid)
+		{
+			Test.AddError(TEXT("Air-data evaluation failed after propagation."));
+			return false;
+		}
+
+		MaxTasDrift = std::max(MaxTasDrift, std::abs(
+			AirData.TrueAirspeedMetersPerSecond - Trim.AirData.TrueAirspeedMetersPerSecond));
+		MaxAlphaDrift = std::max(MaxAlphaDrift, std::abs(
+			AirData.AngleOfAttackRadians - Trim.AirData.AngleOfAttackRadians));
+		MaxPitchRate = std::max(MaxPitchRate, std::abs(
+			NextState.AngularRateBodyRadiansPerSecond.Y));
+		const double AbsPitchRate = std::abs(
+			NextState.AngularRateBodyRadiansPerSecond.Y);
+
+		if (StepIndex < 120)
+		{
+			EarlyPeakPitchRate = std::max(EarlyPeakPitchRate, AbsPitchRate);
+		}
+		if (StepIndex >= 480)
+		{
+			LatePeakPitchRate = std::max(LatePeakPitchRate, AbsPitchRate);
+		}
+	}
+	if (InitialPitchRateRadiansPerSecond != 0.0)
+	{
+		const double RadiansPerDegree = DegreesToRadians(1.0);
+
+		Test.AddInfo(FString::Printf(
+			TEXT("Glide pitch response: initial q=%+.6f deg/s, early peak |q|=%.6f deg/s, late peak |q|=%.6f deg/s, final q=%+.6f deg/s"),
+			InitialPitchRateRadiansPerSecond / RadiansPerDegree,
+			EarlyPeakPitchRate / RadiansPerDegree,
+			LatePeakPitchRate / RadiansPerDegree,
+			Simulation.GetAircraftState().AngularRateBodyRadiansPerSecond.Y
+			/ RadiansPerDegree));
+		Test.TestTrue(
+			TEXT("Late peak pitch rate is less than half the early peak"),
+			LatePeakPitchRate < 0.5 * EarlyPeakPitchRate);
+		return true;
+	}
+
+	Test.AddInfo(FString::Printf(
+		TEXT("Glide trim baseline: max dTAS=%.3e m/s, max dAlpha=%.3e rad, max |q|=%.3e rad/s"),
+		MaxTasDrift, MaxAlphaDrift, MaxPitchRate));
+
+	Test.TestTrue(TEXT("TAS stays near trim"), MaxTasDrift < 1.0e-5);
+	Test.TestTrue(TEXT("Angle of attack stays near trim"), MaxAlphaDrift < 1.0e-6);
+	Test.TestTrue(TEXT("Pitch rate stays near zero"), MaxPitchRate < 1.0e-6);
+
+	return true;
+}
+
+bool FC152GlideTrimPropagationTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	return RunC152GlideTrimPropagationCase(*this, 0.0);
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FC152GlidePitchRateResponseTest,
+	"C152FlightSim.FlightDynamics.FixedThrottleSweep.GlidePitchRateResponse",
+	EAutomationTestFlags::EditorContext
+	| EAutomationTestFlags::EngineFilter)
+
+	bool FC152GlidePitchRateResponseTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	return RunC152GlideTrimPropagationCase(
+		*this, C152::FlightDynamics::DegreesToRadians(1.0));
 }
 #endif
