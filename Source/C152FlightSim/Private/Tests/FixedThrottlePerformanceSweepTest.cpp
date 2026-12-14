@@ -834,7 +834,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	static bool RunC152GlideTrimPropagationCase(
 		FAutomationTestBase& Test,
 		double InitialPitchRateRadiansPerSecond,
-		double InitialTasOffsetMetersPerSecond = 0.0)
+		double InitialTasOffsetMetersPerSecond = 0.0,
+		double InitialSideslipRadians = 0.0)
 {
 	using namespace C152::FlightDynamics;
 	using namespace FixedThrottlePerformanceSweepTestData;
@@ -913,6 +914,20 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 		Velocity.Y *= SpeedScale;
 		Velocity.Z *= SpeedScale;
 	}
+	const bool bSideslipPerturbation = InitialSideslipRadians != 0.0;
+
+	if (bSideslipPerturbation)
+	{
+		const double Speed = Trim.AirData.TrueAirspeedMetersPerSecond;
+		const double Alpha = Trim.AngleOfAttackRadians;
+		const double SpeedInBodyXZ = Speed * std::cos(InitialSideslipRadians);
+
+		InitialState.VelocityBodyMetersPerSecond = FVector3{
+			SpeedInBodyXZ * std::cos(Alpha),
+			Speed * std::sin(InitialSideslipRadians),
+			SpeedInBodyXZ * std::sin(Alpha)
+		};
+	}
 
 	Simulation.Reset(InitialState);
 	const double Dt = Simulation.GetFixedDeltaSeconds();
@@ -927,12 +942,12 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 	FAirData AirData = Trim.AirData;
 
-	if (bSpeedPerturbation
+	if ((bSpeedPerturbation || bSideslipPerturbation)
 		&& (!FAirDataModel::TryEvaluate(
 			Simulation.GetAircraftState(), Atmosphere, FVector3{}, AirData)
 			|| !AirData.bFlowAnglesValid))
 	{
-		Test.AddError(TEXT("Initial air-data evaluation failed after the speed perturbation."));
+		Test.AddError(TEXT("Initial air-data evaluation failed after the velocity perturbation."));
 		return false;
 	}
 
@@ -965,7 +980,32 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 		LogSpeedResponse(0);
 	}
 
-	const int TotalSteps = bSpeedPerturbation ? 7200 : 600;
+	const auto LogSideslipResponse = [&](int CompletedSteps)
+		{
+			const auto& Rates =
+				Simulation.GetAircraftState().AngularRateBodyRadiansPerSecond;
+			const double RadiansPerDegree = DegreesToRadians(1.0);
+
+			Test.AddInfo(FString::Printf(
+				TEXT("Glide sideslip response: t=%.1f s, beta=%+.4f deg, p=%+.4f deg/s, r=%+.4f deg/s"),
+				CompletedSteps * Dt,
+				AirData.SideslipAngleRadians / RadiansPerDegree,
+				Rates.X / RadiansPerDegree,
+				Rates.Z / RadiansPerDegree));
+		};
+
+	if (bSideslipPerturbation)
+	{
+		LogSideslipResponse(0);
+	}
+
+	const int TotalSteps = bSideslipPerturbation ? 2400
+		: (bSpeedPerturbation ? 7200 : 600);
+	int SideslipStepsCompleted = 0;
+	double LatePeakSideslip = 0.0;
+	double LatePeakRollRate = 0.0;
+	double LatePeakYawRate = 0.0;
+
 	for (int StepIndex = 0; StepIndex < TotalSteps; ++StepIndex)
 	{
 		const auto& State = Simulation.GetAircraftState();
@@ -1013,6 +1053,27 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 			LogSpeedResponse(StepIndex + 1);
 		}
 
+		if (bSideslipPerturbation && (StepIndex + 1) % 60 == 0)
+		{
+			LogSideslipResponse(StepIndex + 1);
+		}
+
+		if (bSideslipPerturbation)
+		{
+			++SideslipStepsCompleted;
+
+			// Last two seconds at the current 120 Hz fixed step.
+			if (StepIndex >= TotalSteps - 240)
+			{
+				const auto& Rates = NextState.AngularRateBodyRadiansPerSecond;
+
+				LatePeakSideslip = std::max(
+					LatePeakSideslip, std::abs(AirData.SideslipAngleRadians));
+				LatePeakRollRate = std::max(LatePeakRollRate, std::abs(Rates.X));
+				LatePeakYawRate = std::max(LatePeakYawRate, std::abs(Rates.Z));
+			}
+		}
+
 		if (bSpeedPerturbation)
 		{
 			const double TimeSeconds = (StepIndex + 1) * Dt;
@@ -1049,6 +1110,25 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 			LatePeakPitchRate = std::max(LatePeakPitchRate, AbsPitchRate);
 		}
 	}
+
+	if (bSideslipPerturbation)
+	{
+		if (!Test.TestTrue(TEXT("The full sideslip response was simulated"),
+			SideslipStepsCompleted == TotalSteps))
+		{
+			return false;
+		}
+
+		const double LateSideslipLimit = DegreesToRadians(0.05);
+		const double LateRateLimit = DegreesToRadians(0.05);
+
+		return Test.TestTrue(
+			TEXT("Sideslip, roll rate and yaw rate stay small in the final two seconds"),
+			LatePeakSideslip < LateSideslipLimit
+			&& LatePeakRollRate < LateRateLimit
+			&& LatePeakYawRate < LateRateLimit);
+	}
+
 	if (bSpeedPerturbation)
 	{
 		if (!Test.TestTrue(TEXT("The early window captures a speed response"),
@@ -1126,5 +1206,336 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 	return RunC152GlideTrimPropagationCase(
 		*this, 0.0, FixedThrottlePerformanceSweepTestData::MetersPerSecondPerKnot);
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FC152GlideDirectionalStaticStabilityTest,
+	"C152FlightSim.FlightDynamics.FixedThrottleSweep.GlideDirectionalStaticStability",
+	EAutomationTestFlags::EditorContext
+	| EAutomationTestFlags::EngineFilter)
+
+	bool FC152GlideDirectionalStaticStabilityTest::RunTest(
+		const FString& Parameters)
+{
+	using namespace C152::FlightDynamics;
+	using namespace FixedThrottlePerformanceSweepTestData;
+
+	(void)Parameters;
+
+	FC152AircraftConfiguration AircraftConfiguration{};
+	FPropulsionModelConfiguration PropulsionConfiguration{};
+	FAtmosphereState Atmosphere{};
+
+	if (!TryCreateBaselineInputs(
+		AircraftConfiguration, PropulsionConfiguration, Atmosphere))
+	{
+		AddError(TEXT("Failed to create directional stability test inputs."));
+		return false;
+	}
+
+	FAircraftMassProperties MassProperties =
+		AircraftConfiguration.DevelopmentMassPropertiesEstimate;
+	MassProperties.MassKilograms =
+		AircraftConfiguration.Performance.ReferenceMassKilograms;
+
+	const auto& AeroConfiguration =
+		AircraftConfiguration.DevelopmentAerodynamicEstimate;
+
+	FFixedThrottleFlightPathRequest Request{};
+	Request.TrueAirspeedMetersPerSecond = 60.0 * MetersPerSecondPerKnot;
+	Request.FixedThrottle = 0.0;
+	Request.InitialAngleOfAttackRadians = DegreesToRadians(8.0);
+
+	FSteadyFlightTrimResult Trim{};
+	if (!TestTrue(TEXT("Power-off glide trim converges at 60 kt TAS"),
+		FFixedThrottleFlightPathSolver::TrySolve(
+			AeroConfiguration, PropulsionConfiguration,
+			MassProperties, Atmosphere, Request, Trim)))
+	{
+		return false;
+	}
+
+	FAerodynamicModel AeroModel{};
+	if (!TestTrue(TEXT("Aerodynamic configuration is accepted"),
+		AeroModel.SetConfiguration(AeroConfiguration)))
+	{
+		return false;
+	}
+
+	const auto TryEvaluateYawCoefficient =
+		[&](double Beta, double& OutCn)
+		{
+			FAircraftState State = Trim.AircraftState;
+			const double Speed = Trim.AirData.TrueAirspeedMetersPerSecond;
+			const double Alpha = Trim.AngleOfAttackRadians;
+			const double LongitudinalSpeed = Speed * std::cos(Beta);
+
+			// Change sideslip without changing TAS or angle of attack.
+			State.VelocityBodyMetersPerSecond = FVector3{
+				LongitudinalSpeed * std::cos(Alpha),
+				Speed * std::sin(Beta),
+				LongitudinalSpeed * std::sin(Alpha)
+			};
+
+			FAirData AirData{};
+			if (!FAirDataModel::TryEvaluate(
+				State, Atmosphere, FVector3{}, AirData)
+				|| !AirData.bFlowAnglesValid)
+			{
+				return false;
+			}
+
+			FBodyForcesAndMoments Loads{};
+			FAerodynamicCoefficients Coefficients{};
+			if (!AeroModel.TryEvaluate(
+				AirData, FVector3{}, Trim.ControlSurfaceState,
+				Loads, Coefficients))
+			{
+				return false;
+			}
+
+			OutCn = Coefficients.YawMomentCoefficient;
+			return true;
+		};
+
+	const double BetaStep = DegreesToRadians(0.5);
+	double CnNegativeBeta = 0.0;
+	double CnPositiveBeta = 0.0;
+
+	if (!TestTrue(TEXT("Both sideslip perturbations evaluate"),
+		TryEvaluateYawCoefficient(-BetaStep, CnNegativeBeta)
+		&& TryEvaluateYawCoefficient(BetaStep, CnPositiveBeta)))
+	{
+		return false;
+	}
+
+	const double CnTrim = Trim.AerodynamicCoefficients.YawMomentCoefficient;
+	const double CnBeta = (CnPositiveBeta - CnNegativeBeta) / (2.0 * BetaStep);
+
+	TestTrue(TEXT("Negative sideslip produces a nose-left moment increment"),
+		CnNegativeBeta < CnTrim);
+	TestTrue(TEXT("Positive sideslip produces a nose-right moment increment"),
+		CnPositiveBeta > CnTrim);
+
+	AddInfo(FString::Printf(
+		TEXT("60 kt power-off glide: Cn_beta = %+.6f per rad"),
+		CnBeta));
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FC152GlideYawDampingTest,
+	"C152FlightSim.FlightDynamics.FixedThrottleSweep.GlideYawDamping",
+	EAutomationTestFlags::EditorContext
+	| EAutomationTestFlags::EngineFilter)
+
+	bool FC152GlideYawDampingTest::RunTest(const FString& Parameters)
+{
+	using namespace C152::FlightDynamics;
+	using namespace FixedThrottlePerformanceSweepTestData;
+
+	(void)Parameters;
+
+	FC152AircraftConfiguration AircraftConfiguration{};
+	FPropulsionModelConfiguration PropulsionConfiguration{};
+	FAtmosphereState Atmosphere{};
+
+	if (!TryCreateBaselineInputs(
+		AircraftConfiguration, PropulsionConfiguration, Atmosphere))
+	{
+		AddError(TEXT("Failed to create yaw damping test inputs."));
+		return false;
+	}
+
+	FAircraftMassProperties MassProperties =
+		AircraftConfiguration.DevelopmentMassPropertiesEstimate;
+	MassProperties.MassKilograms =
+		AircraftConfiguration.Performance.ReferenceMassKilograms;
+
+	const auto& AeroConfiguration =
+		AircraftConfiguration.DevelopmentAerodynamicEstimate;
+
+	FFixedThrottleFlightPathRequest Request{};
+	Request.TrueAirspeedMetersPerSecond = 60.0 * MetersPerSecondPerKnot;
+	Request.FixedThrottle = 0.0;
+	Request.InitialAngleOfAttackRadians = DegreesToRadians(8.0);
+
+	FSteadyFlightTrimResult Trim{};
+	if (!TestTrue(TEXT("Power-off glide trim converges at 60 kt TAS"),
+		FFixedThrottleFlightPathSolver::TrySolve(
+			AeroConfiguration, PropulsionConfiguration,
+			MassProperties, Atmosphere, Request, Trim)))
+	{
+		return false;
+	}
+
+	FAerodynamicModel AeroModel{};
+	if (!TestTrue(TEXT("Aerodynamic configuration is accepted"),
+		AeroModel.SetConfiguration(AeroConfiguration)))
+	{
+		return false;
+	}
+
+	const auto TryEvaluateYawCoefficient =
+		[&](double YawRate, double& OutCn)
+		{
+			FBodyForcesAndMoments Loads{};
+			FAerodynamicCoefficients Coefficients{};
+
+			if (!AeroModel.TryEvaluate(
+				Trim.AirData, FVector3{ 0.0, 0.0, YawRate },
+				Trim.ControlSurfaceState, Loads, Coefficients))
+			{
+				return false;
+			}
+
+			OutCn = Coefficients.YawMomentCoefficient;
+			return true;
+		};
+
+	const double YawRateStep = DegreesToRadians(5.0);
+	double CnNegativeRate = 0.0;
+	double CnPositiveRate = 0.0;
+
+	if (!TestTrue(TEXT("Both yaw-rate perturbations evaluate"),
+		TryEvaluateYawCoefficient(-YawRateStep, CnNegativeRate)
+		&& TryEvaluateYawCoefficient(YawRateStep, CnPositiveRate)))
+	{
+		return false;
+	}
+
+	const double CnTrim = Trim.AerodynamicCoefficients.YawMomentCoefficient;
+
+	TestTrue(TEXT("Left yaw rate produces a nose-right moment increment"),
+		CnNegativeRate > CnTrim);
+	TestTrue(TEXT("Right yaw rate produces a nose-left moment increment"),
+		CnPositiveRate < CnTrim);
+
+	const double NormalizedRateStep =
+		YawRateStep * AeroConfiguration.ReferenceSpanMeters
+		/ (2.0 * Trim.AirData.TrueAirspeedMetersPerSecond);
+	const double CnR =
+		(CnPositiveRate - CnNegativeRate) / (2.0 * NormalizedRateStep);
+
+	AddInfo(FString::Printf(
+		TEXT("60 kt power-off glide: Cn_r = %+.6f (normalized yaw rate)"),
+		CnR));
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FC152GlideRollDampingTest,
+	"C152FlightSim.FlightDynamics.FixedThrottleSweep.GlideRollDamping",
+	EAutomationTestFlags::EditorContext
+	| EAutomationTestFlags::EngineFilter)
+
+	bool FC152GlideRollDampingTest::RunTest(const FString& Parameters)
+{
+	using namespace C152::FlightDynamics;
+	using namespace FixedThrottlePerformanceSweepTestData;
+
+	(void)Parameters;
+
+	FC152AircraftConfiguration AircraftConfiguration{};
+	FPropulsionModelConfiguration PropulsionConfiguration{};
+	FAtmosphereState Atmosphere{};
+
+	if (!TryCreateBaselineInputs(
+		AircraftConfiguration, PropulsionConfiguration, Atmosphere))
+	{
+		AddError(TEXT("Failed to create roll damping test inputs."));
+		return false;
+	}
+
+	FAircraftMassProperties MassProperties =
+		AircraftConfiguration.DevelopmentMassPropertiesEstimate;
+	MassProperties.MassKilograms =
+		AircraftConfiguration.Performance.ReferenceMassKilograms;
+
+	const auto& AeroConfiguration =
+		AircraftConfiguration.DevelopmentAerodynamicEstimate;
+
+	FFixedThrottleFlightPathRequest Request{};
+	Request.TrueAirspeedMetersPerSecond = 60.0 * MetersPerSecondPerKnot;
+	Request.FixedThrottle = 0.0;
+	Request.InitialAngleOfAttackRadians = DegreesToRadians(8.0);
+
+	FSteadyFlightTrimResult Trim{};
+	if (!TestTrue(TEXT("Power-off glide trim converges at 60 kt TAS"),
+		FFixedThrottleFlightPathSolver::TrySolve(
+			AeroConfiguration, PropulsionConfiguration,
+			MassProperties, Atmosphere, Request, Trim)))
+	{
+		return false;
+	}
+
+	FAerodynamicModel AeroModel{};
+	if (!TestTrue(TEXT("Aerodynamic configuration is accepted"),
+		AeroModel.SetConfiguration(AeroConfiguration)))
+	{
+		return false;
+	}
+
+	const auto TryEvaluateRollCoefficient =
+		[&](double RollRate, double& OutCl)
+		{
+			FBodyForcesAndMoments Loads{};
+			FAerodynamicCoefficients Coefficients{};
+
+			if (!AeroModel.TryEvaluate(
+				Trim.AirData, FVector3{ RollRate, 0.0, 0.0 },
+				Trim.ControlSurfaceState, Loads, Coefficients))
+			{
+				return false;
+			}
+
+			OutCl = Coefficients.RollMomentCoefficient;
+			return true;
+		};
+
+	const double RollRateStep = DegreesToRadians(5.0);
+	double ClNegativeRate = 0.0;
+	double ClPositiveRate = 0.0;
+
+	if (!TestTrue(TEXT("Both roll-rate perturbations evaluate"),
+		TryEvaluateRollCoefficient(-RollRateStep, ClNegativeRate)
+		&& TryEvaluateRollCoefficient(RollRateStep, ClPositiveRate)))
+	{
+		return false;
+	}
+
+	const double ClTrim = Trim.AerodynamicCoefficients.RollMomentCoefficient;
+
+	TestTrue(TEXT("Left roll rate produces a right-roll moment increment"),
+		ClNegativeRate > ClTrim);
+	TestTrue(TEXT("Right roll rate produces a left-roll moment increment"),
+		ClPositiveRate < ClTrim);
+
+	const double NormalizedRateStep =
+		RollRateStep * AeroConfiguration.ReferenceSpanMeters
+		/ (2.0 * Trim.AirData.TrueAirspeedMetersPerSecond);
+	const double ClP =
+		(ClPositiveRate - ClNegativeRate) / (2.0 * NormalizedRateStep);
+
+	AddInfo(FString::Printf(
+		TEXT("60 kt power-off glide: Cl_p = %+.6f (normalized roll rate)"),
+		ClP));
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FC152GlideSideslipResponseTest,
+	"C152FlightSim.FlightDynamics.FixedThrottleSweep.GlideSideslipResponse",
+	EAutomationTestFlags::EditorContext
+	| EAutomationTestFlags::EngineFilter)
+
+	bool FC152GlideSideslipResponseTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	return RunC152GlideTrimPropagationCase(
+		*this, 0.0, 0.0, C152::FlightDynamics::DegreesToRadians(1.0));
 }
 #endif
