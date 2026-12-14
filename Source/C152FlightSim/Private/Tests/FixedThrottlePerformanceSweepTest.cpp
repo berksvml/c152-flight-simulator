@@ -833,7 +833,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 	static bool RunC152GlideTrimPropagationCase(
 		FAutomationTestBase& Test,
-		double InitialPitchRateRadiansPerSecond)
+		double InitialPitchRateRadiansPerSecond,
+		double InitialTasOffsetMetersPerSecond = 0.0)
 {
 	using namespace C152::FlightDynamics;
 	using namespace FixedThrottlePerformanceSweepTestData;
@@ -898,10 +899,27 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FAircraftState InitialState = Trim.AircraftState;
 	InitialState.AngularRateBodyRadiansPerSecond.Y =
 		InitialPitchRateRadiansPerSecond;
+
+	const bool bSpeedPerturbation = InitialTasOffsetMetersPerSecond != 0.0;
+
+	if (bSpeedPerturbation)
+	{
+		const double TrimTas = Trim.AirData.TrueAirspeedMetersPerSecond;
+		const double SpeedScale =
+			(TrimTas + InitialTasOffsetMetersPerSecond) / TrimTas;
+
+		auto& Velocity = InitialState.VelocityBodyMetersPerSecond;
+		Velocity.X *= SpeedScale;
+		Velocity.Y *= SpeedScale;
+		Velocity.Z *= SpeedScale;
+	}
+
 	Simulation.Reset(InitialState);
 	const double Dt = Simulation.GetFixedDeltaSeconds();
 
 	double MaxTasDrift = 0.0;
+	double EarlyPeakTasDeviation = 0.0;
+	double LatePeakTasDeviation = 0.0;
 	double MaxAlphaDrift = 0.0;
 	double MaxPitchRate = 0.0;
 	double EarlyPeakPitchRate = std::abs(InitialPitchRateRadiansPerSecond);
@@ -909,7 +927,46 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 	FAirData AirData = Trim.AirData;
 
-	for (int StepIndex = 0; StepIndex < 600; ++StepIndex)
+	if (bSpeedPerturbation
+		&& (!FAirDataModel::TryEvaluate(
+			Simulation.GetAircraftState(), Atmosphere, FVector3{}, AirData)
+			|| !AirData.bFlowAnglesValid))
+	{
+		Test.AddError(TEXT("Initial air-data evaluation failed after the speed perturbation."));
+		return false;
+	}
+
+	const auto LogSpeedResponse = [&](int CompletedSteps)
+		{
+			const auto& State = Simulation.GetAircraftState();
+			const auto& Velocity = State.VelocityBodyMetersPerSecond;
+			const auto DownAxisBody = State.AttitudeBodyToNed.InverseRotateVector(
+				FVector3{ 0.0, 0.0, 1.0 });
+
+			const double VelocityDown =
+				DownAxisBody.X * Velocity.X
+				+ DownAxisBody.Y * Velocity.Y
+				+ DownAxisBody.Z * Velocity.Z;
+
+			// With zero wind, the velocity magnitude is TAS.
+			// Flight-path angle is positive in a climb (negative NED Down).
+			const double Gamma = std::asin(std::clamp(
+				-VelocityDown / AirData.TrueAirspeedMetersPerSecond, -1.0, 1.0));
+
+			Test.AddInfo(FString::Printf(
+				TEXT("Glide speed response: t=%.1f s, TAS=%.4f kt, gamma=%+.4f deg"),
+				CompletedSteps * Dt,
+				AirData.TrueAirspeedMetersPerSecond / MetersPerSecondPerKnot,
+				Gamma / DegreesToRadians(1.0)));
+		};
+
+	if (bSpeedPerturbation)
+	{
+		LogSpeedResponse(0);
+	}
+
+	const int TotalSteps = bSpeedPerturbation ? 7200 : 600;
+	for (int StepIndex = 0; StepIndex < TotalSteps; ++StepIndex)
 	{
 		const auto& State = Simulation.GetAircraftState();
 
@@ -951,6 +1008,28 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 			Test.AddError(TEXT("Air-data evaluation failed after propagation."));
 			return false;
 		}
+		if (bSpeedPerturbation && (StepIndex + 1) % 240 == 0)
+		{
+			LogSpeedResponse(StepIndex + 1);
+		}
+
+		if (bSpeedPerturbation)
+		{
+			const double TimeSeconds = (StepIndex + 1) * Dt;
+			const double TasDeviation = std::abs(
+				AirData.TrueAirspeedMetersPerSecond
+				- Trim.AirData.TrueAirspeedMetersPerSecond);
+
+			if (TimeSeconds >= 8.0 && TimeSeconds <= 28.0)
+			{
+				EarlyPeakTasDeviation = std::max(EarlyPeakTasDeviation, TasDeviation);
+			}
+
+			if (TimeSeconds >= 40.0 && TimeSeconds <= 60.0)
+			{
+				LatePeakTasDeviation = std::max(LatePeakTasDeviation, TasDeviation);
+			}
+		}
 
 		MaxTasDrift = std::max(MaxTasDrift, std::abs(
 			AirData.TrueAirspeedMetersPerSecond - Trim.AirData.TrueAirspeedMetersPerSecond));
@@ -970,6 +1049,25 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 			LatePeakPitchRate = std::max(LatePeakPitchRate, AbsPitchRate);
 		}
 	}
+	if (bSpeedPerturbation)
+	{
+		if (!Test.TestTrue(TEXT("The early window captures a speed response"),
+			EarlyPeakTasDeviation > 0.1 * MetersPerSecondPerKnot))
+		{
+			return false;
+		}
+
+		Test.AddInfo(FString::Printf(
+			TEXT("Glide TAS decay: early peak=%.4f kt, late peak=%.4f kt, ratio=%.3f"),
+			EarlyPeakTasDeviation / MetersPerSecondPerKnot,
+			LatePeakTasDeviation / MetersPerSecondPerKnot,
+			LatePeakTasDeviation / EarlyPeakTasDeviation));
+
+		return Test.TestTrue(
+			TEXT("Late peak TAS deviation is below 85 percent of the early peak"),
+			LatePeakTasDeviation < 0.85 * EarlyPeakTasDeviation);
+	}
+
 	if (InitialPitchRateRadiansPerSecond != 0.0)
 	{
 		const double RadiansPerDegree = DegreesToRadians(1.0);
@@ -1015,5 +1113,18 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	(void)Parameters;
 	return RunC152GlideTrimPropagationCase(
 		*this, C152::FlightDynamics::DegreesToRadians(1.0));
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FC152GlideSpeedPerturbationTest,
+	"C152FlightSim.FlightDynamics.FixedThrottleSweep.GlideSpeedPerturbation",
+	EAutomationTestFlags::EditorContext
+	| EAutomationTestFlags::EngineFilter)
+
+	bool FC152GlideSpeedPerturbationTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+
+	return RunC152GlideTrimPropagationCase(
+		*this, 0.0, FixedThrottlePerformanceSweepTestData::MetersPerSecondPerKnot);
 }
 #endif
