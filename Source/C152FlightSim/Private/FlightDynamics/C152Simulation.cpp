@@ -49,6 +49,22 @@ namespace C152::FlightDynamics
             ResetPowerplantState();
     }
 
+    bool FC152Simulation::TryReset(const FAircraftState& InitialAircraftState, const FControlSurfaceState& InitialControlSurfaceState)
+    {
+        FC152Simulation Candidate = *this;
+        Candidate.Reset(InitialAircraftState);
+
+        if (!Candidate.WasLastDynamicsStepSuccessful()
+            || !Candidate.ControlSurfaceModel.TryInitializeState(
+                InitialControlSurfaceState))
+        {
+            return false;
+        }
+
+        *this = Candidate;
+        return true;
+    }
+
     bool FC152Simulation::SetEnvironmentConfiguration(
         const FEnvironmentConfiguration& Configuration)
     {

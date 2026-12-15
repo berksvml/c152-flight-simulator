@@ -1,6 +1,7 @@
 #include "FlightDynamics/C152ControlSurfaceModel.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace C152::FlightDynamics
 {
@@ -59,6 +60,26 @@ namespace C152::FlightDynamics
 	void FC152ControlSurfaceModel::Reset()
 	{
 		State = FControlSurfaceState{};
+	}
+
+	bool FC152ControlSurfaceModel::TryInitializeState(const FControlSurfaceState& InitialState)
+	{
+		if (!std::isfinite(InitialState.ElevatorRad)
+			|| !std::isfinite(InitialState.AileronRad)
+			|| !std::isfinite(InitialState.RudderRad)
+			|| !std::isfinite(InitialState.Throttle)
+			|| InitialState.ElevatorRad < -Limits.ElevatorNoseDownRad
+			|| InitialState.ElevatorRad > Limits.ElevatorNoseUpRad
+			|| std::abs(InitialState.AileronRad) > Limits.AileronRad
+			|| std::abs(InitialState.RudderRad) > Limits.RudderRad
+			|| InitialState.Throttle < 0.0
+			|| InitialState.Throttle > 1.0)
+		{
+			return false;
+		}
+
+		State = InitialState;
+		return true;
 	}
 
 	const FControlSurfaceState&

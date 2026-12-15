@@ -90,6 +90,11 @@ namespace C152::FlightDynamics
             const FAircraftState& InitialAircraftState);
 
         [[nodiscard]]
+        bool TryReset(
+            const FAircraftState& InitialAircraftState,
+            const FControlSurfaceState& InitialControlSurfaceState);
+
+        [[nodiscard]]
         bool SetDynamicsConfiguration(
             const FC152SimulationConfiguration& Configuration);
 

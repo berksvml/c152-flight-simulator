@@ -57,6 +57,8 @@ namespace C152::FlightDynamics
 			double DeltaSeconds);
 
 		void Reset();
+		[[nodiscard]]
+		bool TryInitializeState(const FControlSurfaceState& InitialState);
 
 		const FControlSurfaceState& GetState() const;
 

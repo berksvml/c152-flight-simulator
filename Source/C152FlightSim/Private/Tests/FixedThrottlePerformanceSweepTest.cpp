@@ -1538,4 +1538,350 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	return RunC152GlideTrimPropagationCase(
 		*this, 0.0, 0.0, C152::FlightDynamics::DegreesToRadians(1.0));
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FC152GlideTrimControlInitializationTest,
+	"C152FlightSim.FlightDynamics.FixedThrottleSweep.GlideTrimControlInitialization",
+	EAutomationTestFlags::EditorContext
+	| EAutomationTestFlags::EngineFilter)
+
+	bool FC152GlideTrimControlInitializationTest::RunTest(
+		const FString& Parameters)
+{
+	using namespace C152::FlightDynamics;
+	using namespace FixedThrottlePerformanceSweepTestData;
+
+	(void)Parameters;
+
+	FC152AircraftConfiguration AircraftConfiguration{};
+	FPropulsionModelConfiguration PropulsionConfiguration{};
+	FAtmosphereState Atmosphere{};
+
+	if (!TryCreateBaselineInputs(
+		AircraftConfiguration, PropulsionConfiguration, Atmosphere))
+	{
+		AddError(TEXT("Failed to create glide trim inputs."));
+		return false;
+	}
+
+	FAircraftMassProperties MassProperties =
+		AircraftConfiguration.DevelopmentMassPropertiesEstimate;
+	MassProperties.MassKilograms =
+		AircraftConfiguration.Performance.ReferenceMassKilograms;
+
+	FFixedThrottleFlightPathRequest Request{};
+	Request.TrueAirspeedMetersPerSecond = 60.0 * MetersPerSecondPerKnot;
+	Request.FixedThrottle = 0.0;
+	Request.InitialAngleOfAttackRadians = DegreesToRadians(8.0);
+
+	FSteadyFlightTrimResult Trim{};
+	if (!TestTrue(TEXT("Power-off glide trim converges at 60 kt TAS"),
+		FFixedThrottleFlightPathSolver::TrySolve(
+			AircraftConfiguration.DevelopmentAerodynamicEstimate,
+			PropulsionConfiguration, MassProperties, Atmosphere,
+			Request, Trim)))
+	{
+		return false;
+	}
+
+	FC152Simulation Simulation{};
+	if (!TestTrue(TEXT("Simulation accepts the trimmed control state"),
+		Simulation.TryReset(Trim.AircraftState, Trim.ControlSurfaceState)))
+	{
+		return false;
+	}
+
+	const double TrimElevator = Trim.ControlSurfaceState.ElevatorRad;
+	constexpr double Tolerance = 1.0e-12;
+
+	TestTrue(TEXT("Elevator starts at the solved trim angle"),
+		std::abs(Simulation.GetControlSurfaceState().ElevatorRad
+			- TrimElevator) < Tolerance);
+
+	// Invert the default command-to-elevator mapping.
+	const FControlSurfaceLimits Limits{};
+	const double ElevatorRange = TrimElevator >= 0.0
+		? Limits.ElevatorNoseUpRad
+		: Limits.ElevatorNoseDownRad;
+
+	FControlCommand Command{};
+	Command.Pitch = TrimElevator / ElevatorRange;
+	Command.Throttle = Trim.ControlSurfaceState.Throttle;
+
+	const auto StepCount =
+		Simulation.Advance(Command, Simulation.GetFixedDeltaSeconds());
+
+	if (!TestTrue(TEXT("Exactly one control step succeeds"),
+		StepCount == 1U && Simulation.WasLastDynamicsStepSuccessful()))
+	{
+		return false;
+	}
+
+	const double ElevatorAfterStep =
+		Simulation.GetControlSurfaceState().ElevatorRad;
+
+	AddInfo(FString::Printf(
+		TEXT("Glide trim elevator: initial=%+.6f deg, after first step=%+.6f deg"),
+		TrimElevator / DegreesToRadians(1.0),
+		ElevatorAfterStep / DegreesToRadians(1.0)));
+
+	return TestTrue(TEXT("The trim command holds elevator on the first step"),
+		std::abs(ElevatorAfterStep - TrimElevator) < Tolerance);
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FC152GlideTrimFirstStepLoadsTest,
+	"C152FlightSim.FlightDynamics.FixedThrottleSweep.GlideTrimFirstStepLoads",
+	EAutomationTestFlags::EditorContext
+	| EAutomationTestFlags::EngineFilter)
+
+	static bool RunC152GlideTrimFirstStepLoadsCase(
+		FAutomationTestBase& Test,
+		double SpeedKnots,
+		double FixedThrottle)
+{
+	using namespace C152::FlightDynamics;
+	using namespace FixedThrottlePerformanceSweepTestData;
+
+	FC152AircraftConfiguration AircraftConfiguration{};
+	FPropulsionModelConfiguration PropulsionConfiguration{};
+	FAtmosphereState Atmosphere{};
+
+	if (!TryCreateBaselineInputs(
+		AircraftConfiguration, PropulsionConfiguration, Atmosphere))
+	{
+		Test.AddError(TEXT("Failed to create glide trim inputs."));
+		return false;
+	}
+
+	FAircraftMassProperties MassProperties =
+		AircraftConfiguration.DevelopmentMassPropertiesEstimate;
+	MassProperties.MassKilograms =
+		AircraftConfiguration.Performance.ReferenceMassKilograms;
+
+	FFixedThrottleFlightPathRequest Request{};
+	Request.TrueAirspeedMetersPerSecond = SpeedKnots * MetersPerSecondPerKnot;
+	Request.FixedThrottle = FixedThrottle;
+	Request.InitialAngleOfAttackRadians = DegreesToRadians(8.0);
+
+	FSteadyFlightTrimResult Trim{};
+	if (!Test.TestTrue(TEXT("Fixed-throttle trim converges at the requested TAS"),
+		FFixedThrottleFlightPathSolver::TrySolve(
+			AircraftConfiguration.DevelopmentAerodynamicEstimate,
+			PropulsionConfiguration, MassProperties, Atmosphere,
+			Request, Trim)))
+	{
+		return false;
+	}
+
+	FC152Simulation Simulation{};
+	FPowerplantModelConfiguration PowerplantConfiguration{};
+	if (!Test.TestTrue(TEXT("Development powerplant configuration is available"),
+		AircraftConfiguration.TryGetDevelopmentPowerplantConfiguration(
+			PowerplantConfiguration)))
+	{
+		return false;
+	}
+
+	FC152SimulationConfiguration Dynamics{};
+	Dynamics.MassProperties = MassProperties;
+	Dynamics.GravityAccelerationNedMetersPerSecondSquared = FVector3{
+		0.0, 0.0, Request.GravityAccelerationMetersPerSecondSquared
+	};
+
+	// Match the trim solver's sea-level atmosphere and zero wind.
+	FEnvironmentConfiguration Environment{};
+	Environment.OriginGeopotentialAltitudeMeters = 0.0;
+
+	FAircraftState InitialState = Trim.AircraftState;
+	InitialState.PositionNedMeters = FVector3{ 0.0, 0.0, 0.0 };
+
+	FC152AircraftModelConfiguration AircraftModels{};
+	AircraftModels.Aerodynamics =
+		AircraftConfiguration.DevelopmentAerodynamicEstimate;
+	AircraftModels.Powerplant = PowerplantConfiguration;
+	AircraftModels.GroundReaction =
+		AircraftConfiguration.DevelopmentGroundReactionEstimate;
+	AircraftModels.InitialUsableFuelKilograms = FixedThrottle > 0.0 ? 5.0 : 0.0;
+	AircraftModels.GroundPlaneDownMeters = 1000.0;
+
+	if (!Test.TestTrue(TEXT("Built-in simulation models configure successfully"),
+		Simulation.SetDynamicsConfiguration(Dynamics)
+		&& Simulation.SetEnvironmentConfiguration(Environment)
+		&& Simulation.SetAircraftModelConfiguration(AircraftModels)))
+	{
+		return false;
+	}
+
+	if (!Test.TestTrue(TEXT("Simulation resets to the solved trim state"),
+		Simulation.TryReset(InitialState, Trim.ControlSurfaceState)))
+	{
+		return false;
+	}
+
+	const FControlSurfaceLimits Limits{};
+	const double TrimElevator = Trim.ControlSurfaceState.ElevatorRad;
+	const double ElevatorRange = TrimElevator >= 0.0
+		? Limits.ElevatorNoseUpRad
+		: Limits.ElevatorNoseDownRad;
+
+	FControlCommand Command{};
+	Command.Pitch = TrimElevator / ElevatorRange;
+	Command.Throttle = Trim.ControlSurfaceState.Throttle;
+
+	const auto StepCount =
+		Simulation.Advance(Command, Simulation.GetFixedDeltaSeconds());
+
+	if (!Test.TestTrue(TEXT("One built-in model step succeeds"),
+		StepCount == 1U && Simulation.WasLastDynamicsStepSuccessful()))
+	{
+		return false;
+	}
+
+	const auto& Step = Simulation.GetLastAircraftModelStepOutput();
+	if (!Test.TestTrue(TEXT("Built-in load output is valid"), Step.bValid))
+	{
+		return false;
+	}
+
+	const double AeroForceError =
+		(Step.AerodynamicLoads.ForceBodyNewtons
+			- Trim.AerodynamicLoads.ForceBodyNewtons).Norm();
+	const double AeroMomentError =
+		(Step.AerodynamicLoads.MomentBodyNewtonMeters
+			- Trim.AerodynamicLoads.MomentBodyNewtonMeters).Norm();
+	const double PropForceError =
+		(Step.PowerplantLoads.ForceBodyNewtons
+			- Trim.PropulsionLoads.ForceBodyNewtons).Norm();
+	const double PropMomentError =
+		(Step.PowerplantLoads.MomentBodyNewtonMeters
+			- Trim.PropulsionLoads.MomentBodyNewtonMeters).Norm();
+
+	Test.AddInfo(FString::Printf(
+		TEXT("Glide first-step load errors: aero force=%.3e N, aero moment=%.3e N*m, propulsion force=%.3e N, propulsion moment=%.3e N*m"),
+		AeroForceError, AeroMomentError, PropForceError, PropMomentError));
+
+	constexpr double ForceToleranceNewtons = 1.0e-5;
+	constexpr double MomentToleranceNewtonMeters = 1.0e-5;
+
+	Test.TestTrue(TEXT("Aerodynamic force matches trim"),
+		AeroForceError < ForceToleranceNewtons);
+	Test.TestTrue(TEXT("Aerodynamic moment matches trim"),
+		AeroMomentError < MomentToleranceNewtonMeters);
+	Test.TestTrue(TEXT("Powerplant force matches trim"),
+		PropForceError < ForceToleranceNewtons);
+	Test.TestTrue(TEXT("Powerplant moment matches trim"),
+		PropMomentError < MomentToleranceNewtonMeters);
+	Test.TestTrue(TEXT("No ground reaction acts at the initial trim state"),
+		Step.GroundReactionLoads.ForceBodyNewtons.Norm() < ForceToleranceNewtons
+		&& Step.GroundReactionLoads.MomentBodyNewtonMeters.Norm()
+		< MomentToleranceNewtonMeters);
+	if (FixedThrottle > 0.0)
+	{
+		const double TrimThrust = Trim.Propulsion.ThrustNewtons;
+		const double StepThrust = Step.Powerplant.Propulsion.ThrustNewtons;
+		const double FuelConsumed = Step.Powerplant.Fuel.TotalFuelConsumedKilograms;
+
+		Test.AddInfo(FString::Printf(
+			TEXT("Powered first step: trim thrust=%.3f N, simulation thrust=%.3f N, fuel consumed=%.6e kg"),
+			TrimThrust, StepThrust, FuelConsumed));
+
+		Test.TestTrue(TEXT("Both the trim and simulation produce positive thrust"),
+			TrimThrust > 0.0 && StepThrust > 0.0);
+		Test.TestTrue(TEXT("The powerplant consumes fuel during the first step"),
+			FuelConsumed > 0.0);
+	}
+
+	return true;
+}
+
+bool FC152GlideTrimFirstStepLoadsTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	return RunC152GlideTrimFirstStepLoadsCase(*this, 60.0, 0.0);
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FC152PoweredTrimFirstStepLoadsTest,
+	"C152FlightSim.FlightDynamics.FixedThrottleSweep.PoweredTrimFirstStepLoads",
+	EAutomationTestFlags::EditorContext
+	| EAutomationTestFlags::EngineFilter)
+
+	bool FC152PoweredTrimFirstStepLoadsTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	return RunC152GlideTrimFirstStepLoadsCase(*this, 65.0, 0.35);
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FC152TrimResetRejectsInvalidControlsTest,
+	"C152FlightSim.FlightDynamics.FixedThrottleSweep.TrimResetRejectsInvalidControls",
+	EAutomationTestFlags::EditorContext
+	| EAutomationTestFlags::EngineFilter)
+
+	bool FC152TrimResetRejectsInvalidControlsTest::RunTest(
+		const FString& Parameters)
+{
+	using namespace C152::FlightDynamics;
+	(void)Parameters;
+
+	FC152Simulation Simulation{};
+
+	FAircraftState InitialState{};
+	InitialState.PositionNedMeters = FVector3{ 100.0, 20.0, -500.0 };
+	InitialState.VelocityBodyMetersPerSecond = FVector3{ 30.0, 0.0, 2.0 };
+
+	FControlSurfaceState InitialControls{};
+	InitialControls.ElevatorRad = DegreesToRadians(3.0);
+	InitialControls.Throttle = 0.25;
+
+	if (!TestTrue(TEXT("A valid initial state is accepted"),
+		Simulation.TryReset(InitialState, InitialControls)))
+	{
+		return false;
+	}
+
+	// Leave a partial step in the clock before attempting the invalid reset.
+	const double Dt = Simulation.GetFixedDeltaSeconds();
+	if (!TestTrue(TEXT("Half a fixed step does not advance the simulation"),
+		Simulation.Advance(FControlCommand{}, 0.5 * Dt) == 0U))
+	{
+		return false;
+	}
+
+	// Take copies so the expected values cannot change with the simulation.
+	const FAircraftState BeforeState = Simulation.GetAircraftState();
+	const FControlSurfaceState BeforeControls =
+		Simulation.GetControlSurfaceState();
+
+	FAircraftState ReplacementState = BeforeState;
+	ReplacementState.PositionNedMeters = FVector3{ 900.0, 0.0, -100.0 };
+	ReplacementState.VelocityBodyMetersPerSecond = FVector3{ 40.0, 0.0, 0.0 };
+
+	const FControlSurfaceLimits Limits{};
+	FControlSurfaceState InvalidControls = BeforeControls;
+	InvalidControls.ElevatorRad =
+		Limits.ElevatorNoseUpRad + DegreesToRadians(1.0);
+	InvalidControls.Throttle = 0.75;
+
+	TestFalse(TEXT("Reset rejects an elevator angle above its limit"),
+		Simulation.TryReset(ReplacementState, InvalidControls));
+
+	const auto& AfterState = Simulation.GetAircraftState();
+	const auto& AfterControls = Simulation.GetControlSurfaceState();
+
+	TestTrue(TEXT("Rejected reset preserves aircraft position"),
+		(AfterState.PositionNedMeters - BeforeState.PositionNedMeters)
+		.Norm() == 0.0);
+	TestTrue(TEXT("Rejected reset preserves body velocity"),
+		(AfterState.VelocityBodyMetersPerSecond
+			- BeforeState.VelocityBodyMetersPerSecond).Norm() == 0.0);
+	TestTrue(TEXT("Rejected reset preserves elevator and throttle"),
+		AfterControls.ElevatorRad == BeforeControls.ElevatorRad
+		&& AfterControls.Throttle == BeforeControls.Throttle);
+
+	// 0.5 + 0.75 steps crosses one tick only if the earlier time survived.
+	return TestTrue(TEXT("Rejected reset preserves the fixed-step clock"),
+		Simulation.Advance(FControlCommand{}, 0.75 * Dt) == 1U);
+}
 #endif
