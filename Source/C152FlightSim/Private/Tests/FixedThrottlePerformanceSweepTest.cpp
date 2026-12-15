@@ -1638,7 +1638,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	static bool RunC152GlideTrimFirstStepLoadsCase(
 		FAutomationTestBase& Test,
 		double SpeedKnots,
-		double FixedThrottle)
+		double FixedThrottle,
+		bool bPropagateGlide = false)
 {
 	using namespace C152::FlightDynamics;
 	using namespace FixedThrottlePerformanceSweepTestData;
@@ -1651,6 +1652,15 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 		AircraftConfiguration, PropulsionConfiguration, Atmosphere))
 	{
 		Test.AddError(TEXT("Failed to create glide trim inputs."));
+		return false;
+	}
+
+	const double InitialAltitudeMeters = bPropagateGlide ? 500.0 : 0.0;
+
+	if (bPropagateGlide
+		&& !FStandardAtmosphere::TryEvaluate(InitialAltitudeMeters, Atmosphere))
+	{
+		Test.AddError(TEXT("Failed to evaluate the atmosphere at glide start."));
 		return false;
 	}
 
@@ -1691,7 +1701,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 	// Match the trim solver's sea-level atmosphere and zero wind.
 	FEnvironmentConfiguration Environment{};
-	Environment.OriginGeopotentialAltitudeMeters = 0.0;
+	Environment.OriginGeopotentialAltitudeMeters = InitialAltitudeMeters;
 
 	FAircraftState InitialState = Trim.AircraftState;
 	InitialState.PositionNedMeters = FVector3{ 0.0, 0.0, 0.0 };
@@ -1792,6 +1802,60 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 			FuelConsumed > 0.0);
 	}
 
+	if (bPropagateGlide)
+	{
+		constexpr int TotalSteps = 600;
+		const double Dt = Simulation.GetFixedDeltaSeconds();
+
+		double MaxTasDrift = 0.0;
+		double MaxAlphaDrift = 0.0;
+		double MaxPitchRate = 0.0;
+
+		for (int CompletedSteps = 1; CompletedSteps <= TotalSteps; ++CompletedSteps)
+		{
+			if (CompletedSteps > 1
+				&& (Simulation.Advance(Command, Dt) != 1U
+					|| !Simulation.WasLastDynamicsStepSuccessful()))
+			{
+				Test.AddError(FString::Printf(
+					TEXT("Built-in glide step %d failed."), CompletedSteps));
+				return false;
+			}
+
+			FAtmosphereState CurrentAtmosphere{};
+			FAirData CurrentAirData{};
+			if (!Simulation.TryGetEnvironmentSample(CurrentAtmosphere, CurrentAirData)
+				|| !CurrentAirData.bFlowAnglesValid)
+			{
+				Test.AddError(TEXT("Failed to sample the propagated glide state."));
+				return false;
+			}
+
+			MaxTasDrift = std::max(MaxTasDrift, std::abs(
+				CurrentAirData.TrueAirspeedMetersPerSecond
+				- Trim.AirData.TrueAirspeedMetersPerSecond));
+			MaxAlphaDrift = std::max(MaxAlphaDrift, std::abs(
+				CurrentAirData.AngleOfAttackRadians - Trim.AngleOfAttackRadians));
+			MaxPitchRate = std::max(MaxPitchRate, std::abs(
+				Simulation.GetAircraftState().AngularRateBodyRadiansPerSecond.Y));
+		}
+
+		Test.AddInfo(FString::Printf(
+			TEXT("Built-in glide: duration=%.3f s, descent=%.3f m, max dTAS=%.3e m/s, max dAlpha=%.3e rad, max |q|=%.3e rad/s"),
+			TotalSteps * Dt,
+			Simulation.GetAircraftState().PositionNedMeters.Z,
+			MaxTasDrift, MaxAlphaDrift, MaxPitchRate));
+
+		Test.TestTrue(TEXT("The aircraft descends during the power-off glide"),
+			Simulation.GetAircraftState().PositionNedMeters.Z > 0.0);
+		Test.TestTrue(TEXT("TAS stays near the initial trim"),
+			MaxTasDrift < 0.05);
+		Test.TestTrue(TEXT("Angle of attack stays near the initial trim"),
+			MaxAlphaDrift < 1.0e-3);
+		Test.TestTrue(TEXT("Pitch rate stays small during the glide"),
+			MaxPitchRate < 1.0e-3);
+	}
+
 	return true;
 }
 
@@ -1883,5 +1947,17 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	// 0.5 + 0.75 steps crosses one tick only if the earlier time survived.
 	return TestTrue(TEXT("Rejected reset preserves the fixed-step clock"),
 		Simulation.Advance(FControlCommand{}, 0.75 * Dt) == 1U);
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FC152GlideTrimBuiltInPropagationTest,
+	"C152FlightSim.FlightDynamics.FixedThrottleSweep.GlideTrimBuiltInPropagation",
+	EAutomationTestFlags::EditorContext
+	| EAutomationTestFlags::EngineFilter)
+
+	bool FC152GlideTrimBuiltInPropagationTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	return RunC152GlideTrimFirstStepLoadsCase(*this, 60.0, 0.0, true);
 }
 #endif
